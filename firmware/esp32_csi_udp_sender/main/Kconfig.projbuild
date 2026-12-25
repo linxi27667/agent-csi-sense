@@ -1,0 +1,48 @@
+menu "Esp32_Yinling_Care CSI UDP Sender"
+
+    config CSI_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            目标路由器 2.4 GHz SSID（严禁把真实密码提交进仓库）。
+
+    config CSI_WIFI_PASSWORD
+        string "Wi-Fi Password"
+        default ""
+        help
+            目标路由器密码（仅在本地 menuconfig / sdkconfig 中配置）。
+
+    config CSI_TARGET_HOST
+        string "CSI Receiver UDP Host IP"
+        default "192.168.1.100"
+        help
+            运行 agent-csi-sense 的边缘网关或 PC 局域网 IPv4 地址。
+
+    config CSI_TARGET_PORT
+        int "CSI Receiver UDP Port"
+        range 1 65535
+        default 5005
+        help
+            接收 ADR-018 / ADR-081 数据包的 UDP 端口（默认 5005）。
+
+    config CSI_DEFAULT_NODE_ID
+        int "Default Node ID (NVS override supported)"
+        range 0 255
+        default 1
+        help
+            当 NVS namespace "csi_cfg" / key "node_id" 未写入时使用的默认节点号。
+
+    config CSI_SEND_RATE_HZ
+        int "Max CSI UDP Send Rate (Hz)"
+        range 1 50
+        default 20
+        help
+            建议养老呼吸/跌倒场景使用 20 Hz；硬上限 50 Hz 以防 lwIP pbuf 耗尽。
+
+    config CSI_OUTPUT_JSON_DEBUG
+        bool "Enable compact JSONL debug mirror over UART"
+        default n
+        help
+            调试期可按需打开，向串口打印与 Python protocol.py 兼容的 JSONL 行。
+
+endmenu

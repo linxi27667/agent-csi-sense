@@ -132,6 +132,53 @@ def _cmd_listen_udp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    from agent_csi_sense.dashboard import DashboardConfig, DashboardServer
+
+    cfg = DashboardConfig(
+        host=args.host,
+        port=args.port,
+        mode=args.source,
+        scenario=args.scenario,
+        input_path=args.input,
+        udp_host=args.udp_host,
+        udp_port=args.udp_port,
+        sample_rate_hz=args.sample_rate_hz,
+        speed=args.speed,
+        loop=not args.no_loop,
+        max_frames=args.max_frames,
+        declared_source=args.declared_source,
+        origin_verified_hardware=args.origin_verified_hardware,
+        synthetic_source=args.synthetic_source,
+        presence_threshold=args.presence_threshold,
+        presence_calib_frames=args.presence_calib_frames,
+        inactivity_alert_s=args.inactivity_alert_s,
+        seed=args.seed,
+    )
+    server = DashboardServer(cfg)
+    server.start()
+    st = server.hub.build_status()
+    _emit_json(
+        {
+            "url": server.url,
+            "mode": cfg.mode,
+            "scenario": cfg.scenario if cfg.mode == "simulate" else None,
+            "data_source": st["data_source"],
+            "source_badge": st["source_badge"],
+            "is_simulated_or_unverified": st["is_simulated_or_unverified"],
+            "clinical_grade": False,
+            "udp_port": server.udp_bound_port,
+            "message": "Dashboard running (press Ctrl+C to stop).",
+        }
+    )
+    sys.stdout.flush()
+    try:
+        server.serve_forever()
+    finally:
+        server.stop()
+    return 0
+
+
 def _cmd_mcp(_: argparse.Namespace) -> int:
     from agent_csi_sense.mcp_server import serve_stdio
 
@@ -202,6 +249,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_udp.add_argument("--origin-verified-hardware", action="store_true")
     p_udp.add_argument("--synthetic-source", action="store_true")
     p_udp.set_defaults(func=_cmd_listen_udp)
+
+    p_srv = sub.add_parser(
+        "serve",
+        help="Run the zero-CDN local real-time HTTP/SSE waveform and alert dashboard.",
+    )
+    p_srv.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default: 127.0.0.1).")
+    p_srv.add_argument("--port", type=int, default=8765, help="HTTP bind port (default: 8765).")
+    p_srv.add_argument(
+        "--source",
+        choices=["simulate", "replay", "udp"],
+        default="simulate",
+        help="Frame source mode (default: simulate).",
+    )
+    p_srv.add_argument("--scenario", choices=AVAILABLE_SCENARIOS, default="eldercare_demo")
+    p_srv.add_argument("--input", default=None, help="Offline .jsonl/.csv/.bin file for --source replay.")
+    p_srv.add_argument("--udp-host", default="127.0.0.1", help="UDP bind host for --source udp.")
+    p_srv.add_argument("--udp-port", type=int, default=5005, help="UDP bind port for --source udp.")
+    p_srv.add_argument("--sample-rate-hz", type=float, default=20.0)
+    p_srv.add_argument("--speed", type=float, default=1.0, help="Playback speed multiplier (0 = max speed).")
+    p_srv.add_argument("--no-loop", action="store_true", help="Stop after one cycle in simulate/replay mode.")
+    p_srv.add_argument("--max-frames", type=int, default=None)
+    p_srv.add_argument("--seed", type=int, default=42)
+    p_srv.add_argument("--declared-source", default=None, help="Provenance hint for raw .bin replay files.")
+    p_srv.add_argument(
+        "--origin-verified-hardware",
+        action="store_true",
+        help="Mark live --source udp stream as LIVE_ESP32 / real_hardware (physical ESP32 ONLY).",
+    )
+    p_srv.add_argument(
+        "--synthetic-source",
+        action="store_true",
+        help="Mark live --source udp loopback test feed as SIMULATED / synthetic.",
+    )
+    p_srv.add_argument("--presence-threshold", type=float, default=0.0)
+    p_srv.add_argument("--presence-calib-frames", type=int, default=100)
+    p_srv.add_argument("--inactivity-alert-s", type=float, default=0.0)
+    p_srv.set_defaults(func=_cmd_serve)
 
     p_mcp = sub.add_parser("mcp", help="Run the Stdio JSON-RPC MCP server.")
     p_mcp.set_defaults(func=_cmd_mcp)

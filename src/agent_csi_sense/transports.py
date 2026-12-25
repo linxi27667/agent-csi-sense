@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
@@ -149,7 +150,12 @@ class UdpCsiReceiver(CsiSource):
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def iter_frames(self, *, max_frames: int | None = None) -> Iterator[CsiFrame]:
+    def iter_frames(
+        self,
+        *,
+        max_frames: int | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> Iterator[CsiFrame]:
         self.open()
         assert self._sock is not None
         start = time.monotonic()
@@ -157,6 +163,8 @@ class UdpCsiReceiver(CsiSource):
 
         try:
             while True:
+                if stop_event is not None and stop_event.is_set():
+                    return
                 if max_frames is not None and emitted >= max_frames:
                     return
                 if self.duration_s is not None and (time.monotonic() - start) >= self.duration_s:
@@ -164,6 +172,8 @@ class UdpCsiReceiver(CsiSource):
                 try:
                     data, _addr = self._sock.recvfrom(4096)
                 except TimeoutError:
+                    if stop_event is not None and stop_event.is_set():
+                        return
                     if self.duration_s is not None and (time.monotonic() - start) >= self.duration_s:
                         return
                     continue

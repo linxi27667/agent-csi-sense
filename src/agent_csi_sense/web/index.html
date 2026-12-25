@@ -1,0 +1,1548 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>agent-csi-sense 实时感知与告警看板</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --ink: #111827;
+      --ink-secondary: #374151;
+      --ink-muted: #64748b;
+      --accent: #1677ff;
+      --teal: #0f766e;
+      --ok-ink: #166534;
+      --ok-bg: #f0fdf4;
+      --ok-border: #86efac;
+      --warn-ink: #92400e;
+      --warn-bg: #fffbeb;
+      --warn-border: #fcd34d;
+      --danger-ink: #991b1b;
+      --danger-bg: #fef2f2;
+      --danger-border: #fca5a5;
+      --replay-ink: #1e40af;
+      --replay-bg: #eff6ff;
+      --replay-border: #93c5fd;
+      --radius: 8px;
+      --font-ui: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: auto;
+      overflow-x: hidden;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .topbar {
+      height: 54px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-subtle);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-meta {
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .source-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .source-badge .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .source-badge.simulated {
+      color: var(--warn-ink);
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+    }
+
+    .source-badge.replay {
+      color: var(--replay-ink);
+      background: var(--replay-bg);
+      border-color: var(--replay-border);
+    }
+
+    .source-badge.live {
+      color: var(--ok-ink);
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+    }
+
+    .btn {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .btn:hover {
+      background: var(--surface-subtle);
+      border-color: #94a3b8;
+    }
+
+    .btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: #eff6ff;
+    }
+
+    .page {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 14px 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .notice-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      padding: 8px 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+      font-size: 12px;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    .notice-bar.replay {
+      border-color: var(--replay-border);
+      background: var(--replay-bg);
+      color: var(--replay-ink);
+    }
+
+    .notice-bar.live {
+      border-color: var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-secondary);
+    }
+
+    .error-banner {
+      display: none;
+      padding: 8px 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--danger-border);
+      background: var(--danger-bg);
+      color: var(--danger-ink);
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .error-banner.visible {
+      display: flex;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      min-width: 0;
+    }
+
+    .kpi-card {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      min-width: 0;
+    }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .state-pill.ok {
+      border-color: var(--ok-border);
+      background: var(--ok-bg);
+      color: var(--ok-ink);
+    }
+
+    .state-pill.warn {
+      border-color: var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+
+    .state-pill.danger {
+      border-color: var(--danger-border);
+      background: var(--danger-bg);
+      color: var(--danger-ink);
+    }
+
+    .state-pill.blue {
+      border-color: var(--replay-border);
+      background: var(--replay-bg);
+      color: var(--replay-ink);
+    }
+
+    .card-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .card-meta {
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .chart-body {
+      padding: 10px 14px 12px;
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 100%;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+    }
+
+    .heatmap-canvas {
+      height: 220px;
+    }
+
+    .curve-canvas {
+      height: 190px;
+    }
+
+    .legend-ramp {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .ramp-bar {
+      width: 88px;
+      height: 8px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: linear-gradient(90deg, #1e293b 0%, #0f766e 40%, #eab308 75%, #dc2626 100%);
+    }
+
+    .curves-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .lower-grid {
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      gap: 12px;
+    }
+
+    .fsm-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .fsm-node {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+    }
+
+    .fsm-node-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .fsm-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #cbd5e1;
+      flex-shrink: 0;
+    }
+
+    .fsm-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    .fsm-node.active-EMPTY {
+      border-color: var(--border-strong);
+      background: var(--surface-subtle);
+      color: var(--ink);
+    }
+    .fsm-node.active-EMPTY .fsm-dot { background: #64748b; }
+
+    .fsm-node.active-PRESENT {
+      border-color: var(--ok-border);
+      background: var(--ok-bg);
+      color: var(--ok-ink);
+    }
+    .fsm-node.active-PRESENT .fsm-dot { background: #16a34a; }
+
+    .fsm-node.active-WALKING {
+      border-color: var(--replay-border);
+      background: var(--replay-bg);
+      color: var(--replay-ink);
+    }
+    .fsm-node.active-WALKING .fsm-dot { background: #2563eb; }
+
+    .fsm-node.active-FALL_CANDIDATE {
+      border-color: var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+    .fsm-node.active-FALL_CANDIDATE .fsm-dot { background: #d97706; }
+
+    .fsm-node.active-POST_FALL_STILLNESS {
+      border-color: var(--danger-border);
+      background: var(--danger-bg);
+      color: var(--danger-ink);
+    }
+    .fsm-node.active-POST_FALL_STILLNESS .fsm-dot { background: #dc2626; }
+
+    .fsm-subbox {
+      margin-top: 4px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .fsm-hist-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .filter-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+
+    .chip {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      min-width: 0;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .chip.active {
+      border-color: var(--accent);
+      background: #eff6ff;
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .table-wrap {
+      max-height: 310px;
+      max-width: 100%;
+      overflow: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th, td {
+      padding: 7px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-subtle);
+      color: var(--ink-muted);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      white-space: nowrap;
+    }
+
+    td.mono {
+      font-family: var(--font-mono);
+      white-space: nowrap;
+    }
+
+    .empty-row {
+      text-align: center;
+      color: var(--ink-muted);
+      padding: 28px 12px;
+    }
+
+    .sev-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .sev-info .sev-dot { background: #64748b; }
+    .sev-warning .sev-dot { background: #d97706; }
+    .sev-critical .sev-dot { background: #dc2626; }
+    .sev-warning { color: var(--warn-ink); font-weight: 500; }
+    .sev-critical { color: var(--danger-ink); font-weight: 600; }
+
+    @media (max-width: 1080px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .curves-grid,
+      .lower-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar {
+        height: auto;
+        padding: 10px 12px;
+        flex-wrap: wrap;
+      }
+      .page {
+        padding: 10px 12px 20px;
+      }
+      .kpi-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1677ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+          <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+          <circle cx="12" cy="20" r="1" fill="#1677ff" />
+        </svg>
+      </span>
+      <div style="min-width:0;">
+        <div class="brand-title">agent-csi-sense 实时感知与告警看板</div>
+        <div class="brand-meta tabular" id="headerMeta">等待数据流连接…</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="source-badge simulated" id="sourceBadge" title="当前数据源模式">
+        <span class="dot"></span>
+        <span id="sourceBadgeText">SIMULATED</span>
+      </span>
+      <button type="button" class="btn" id="btnPause">暂停视图</button>
+      <button type="button" class="btn" id="btnClearEvents">清空事件</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="notice-bar" id="noticeBar">
+      <span id="noticeText">当前为非医疗级研究原型（clinical_grade=false）：仅用于工程联调与算法验证，不得作为医疗诊断或唯一紧急呼救触发源。</span>
+      <span class="tabular" id="provenanceDetail">data_source: --</span>
+    </div>
+
+    <div class="error-banner" id="errorBanner">
+      <span id="errorText">实时事件流连接中断，正在尝试重连…</span>
+      <button type="button" class="btn" id="btnReconnect">立即重连</button>
+    </div>
+
+    <section class="kpi-grid" aria-label="核心感知指标">
+      <div class="card kpi-card">
+        <div class="kpi-label">
+          <span>当前状态机</span>
+          <span class="state-pill" id="kpiStateCode">EMPTY</span>
+        </div>
+        <div class="kpi-value" id="kpiStateLabel">无人</div>
+        <div class="kpi-sub" id="kpiStateReason">等待 CSI 帧输入</div>
+      </div>
+
+      <div class="card kpi-card">
+        <div class="kpi-label">
+          <span>呼吸率估计</span>
+          <span class="state-pill" id="kpiBrStatus">unavailable</span>
+        </div>
+        <div class="kpi-value tabular" id="kpiBrValue">--</div>
+        <div class="kpi-sub tabular" id="kpiBrSub">置信度 -- · 心率 --</div>
+      </div>
+
+      <div class="card kpi-card">
+        <div class="kpi-label">
+          <span>动作能量</span>
+          <span class="state-pill" id="kpiCalibStatus">基线就绪</span>
+        </div>
+        <div class="kpi-value tabular" id="kpiMotionValue">--</div>
+        <div class="kpi-sub tabular" id="kpiMotionSub">存在门限 -- · 相位加速度 --</div>
+      </div>
+
+      <div class="card kpi-card">
+        <div class="kpi-label">
+          <span>链路与帧统计</span>
+          <span class="state-pill" id="kpiLinkStatus">待接入</span>
+        </div>
+        <div class="kpi-value tabular" id="kpiFramesValue">0 帧</div>
+        <div class="kpi-sub tabular" id="kpiFramesSub">丢包 0 · 异常剔除 0 · 事件 0</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <span class="card-title">子载波幅度热力图</span>
+        </div>
+        <div class="card-meta tabular">
+          <span id="heatmapMeta">子载波 -- · 窗口 0 帧</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;">
+            <span style="width:6px;height:10px;background:#1677ff;border-radius:1px;display:inline-block;"></span>
+            <span>Top-K 敏感子载波</span>
+          </span>
+          <span class="legend-ramp">
+            <span id="rampMin">0</span>
+            <span class="ramp-bar" aria-hidden="true"></span>
+            <span id="rampMax">120</span>
+          </span>
+        </div>
+      </div>
+      <div class="chart-body">
+        <div class="canvas-wrap">
+          <canvas id="heatmapCanvas" class="heatmap-canvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section class="curves-grid">
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">呼吸率曲线 (BPM)</span>
+          <div class="card-meta">
+            <span id="breathingCurveMeta">浅蓝带 12–20 BPM 仅作参考 · 不可用时断线留白</span>
+          </div>
+        </div>
+        <div class="chart-body">
+          <canvas id="breathingCanvas" class="curve-canvas"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">动作能量曲线</span>
+          <div class="card-meta tabular">
+            <span id="motionCurveMeta">橙虚线: 存在门限 · 红虚线: 走动门限 0.14</span>
+          </div>
+        </div>
+        <div class="chart-body">
+          <canvas id="motionCanvas" class="curve-canvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section class="lower-grid">
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">存在 / 行走 / 跌倒告警状态机</span>
+          <span class="card-meta tabular" id="fsmTransCount">转移 0 次</span>
+        </div>
+        <div class="fsm-body">
+          <div id="fsmNodes"></div>
+          <div class="fsm-subbox">
+            <div style="font-weight:600;color:#374151;">最近状态转移</div>
+            <div id="fsmHistory">暂无转移记录</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">告警与感知事件流</span>
+          <div class="filter-group" role="tablist" aria-label="事件级别筛选">
+            <button type="button" class="chip active" data-sev="info">全部</button>
+            <button type="button" class="chip" data-sev="warning">预警及以上</button>
+            <button type="button" class="chip" data-sev="critical">仅严重</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>级别</th>
+                <th>事件类型</th>
+                <th>置信度</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody id="eventsBody">
+              <tr><td colspan="5" class="empty-row">暂无告警事件</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var MAX_HISTORY = 300;
+      var FSM_ORDER = [
+        { code: "EMPTY", label: "无人" },
+        { code: "PRESENT", label: "在场静息" },
+        { code: "WALKING", label: "走动中" },
+        { code: "FALL_CANDIDATE", label: "疑似跌倒" },
+        { code: "POST_FALL_STILLNESS", label: "跌倒后静止" }
+      ];
+      var SEV_RANK = { info: 0, warning: 1, critical: 2 };
+      var SEV_LABEL = { info: "信息", warning: "预警", critical: "严重" };
+
+      var state = {
+        paused: false,
+        sevFilter: "info",
+        frames: [],
+        events: [],
+        status: null,
+        fsm: null,
+        sseConnected: false,
+        eventSource: null,
+        rafPending: false
+      };
+
+      function byId(id) {
+        return document.getElementById(id);
+      }
+
+      function escapeText(value) {
+        return String(value === null || value === undefined ? "" : value);
+      }
+
+      function setBadge(badge, dataSource, isUnverified) {
+        var el = byId("sourceBadge");
+        var txt = byId("sourceBadgeText");
+        var noticeBar = byId("noticeBar");
+        var noticeText = byId("noticeText");
+        var detail = byId("provenanceDetail");
+
+        var modeClass = "simulated";
+        var label = badge || "SIMULATED";
+        if (label === "LIVE_ESP32") {
+          modeClass = "live";
+        } else if (label === "REPLAY") {
+          modeClass = "replay";
+        }
+        el.className = "source-badge " + modeClass;
+        txt.textContent = label;
+        noticeBar.className = "notice-bar " + modeClass;
+
+        if (label === "LIVE_ESP32") {
+          noticeText.textContent = "已显式标记为物理 ESP32 硬件流（非医疗级研究原型 clinical_grade=false，严禁作为医疗诊断或唯一紧急呼救触发源）。";
+        } else if (label === "REPLAY") {
+          noticeText.textContent = "当前为离线回放或未校验来源数据流（非真实实时采集 / 非医疗级原型），指标仅用于工程联调验证。";
+        } else {
+          noticeText.textContent = "当前为合成仿真测试数据（SIMULATED / 非真实硬件采集 / 非医疗级原型），切勿将图中体征曲线视为真实生命体征。";
+        }
+        detail.textContent = "data_source: " + escapeText(dataSource || "--") + " · unverified: " + String(Boolean(isUnverified)) + " · clinical_grade: false";
+      }
+
+      function renderFsm() {
+        var container = byId("fsmNodes");
+        var fsm = state.fsm || { state: "EMPTY", label: "无人", reason: "等待 CSI 帧输入", transition_count: 0, history: [] };
+        byId("fsmTransCount").textContent = "转移 " + String(fsm.transition_count || 0) + " 次";
+
+        container.innerHTML = "";
+        for (var i = 0; i < FSM_ORDER.length; i++) {
+          var item = FSM_ORDER[i];
+          var row = document.createElement("div");
+          row.className = "fsm-node" + (fsm.state === item.code ? " active-" + item.code : "");
+
+          var left = document.createElement("div");
+          left.className = "fsm-node-left";
+          var dot = document.createElement("span");
+          dot.className = "fsm-dot";
+          var name = document.createElement("span");
+          name.textContent = item.label;
+          name.style.fontWeight = fsm.state === item.code ? "600" : "400";
+          left.appendChild(dot);
+          left.appendChild(name);
+
+          var code = document.createElement("span");
+          code.className = "fsm-code";
+          code.textContent = item.code;
+
+          row.appendChild(left);
+          row.appendChild(code);
+          container.appendChild(row);
+        }
+
+        var histEl = byId("fsmHistory");
+        var hist = fsm.history || [];
+        if (hist.length === 0) {
+          histEl.textContent = "暂无转移记录";
+        } else {
+          histEl.innerHTML = "";
+          var recent = hist.slice(-5).reverse();
+          for (var j = 0; j < recent.length; j++) {
+            var h = recent[j];
+            var line = document.createElement("div");
+            line.className = "fsm-hist-item tabular";
+            var leftTxt = document.createElement("span");
+            leftTxt.textContent = h.timestamp_s.toFixed(2) + "s  " + h.from_state + " -> " + h.label;
+            line.appendChild(leftTxt);
+            histEl.appendChild(line);
+          }
+        }
+      }
+
+      function renderEvents() {
+        var body = byId("eventsBody");
+        var minRank = SEV_RANK[state.sevFilter] || 0;
+        var filtered = [];
+        for (var i = 0; i < state.events.length; i++) {
+          var ev = state.events[i];
+          if ((SEV_RANK[ev.severity] || 0) >= minRank) {
+            filtered.push(ev);
+          }
+        }
+
+        body.innerHTML = "";
+        if (filtered.length === 0) {
+          var trEmpty = document.createElement("tr");
+          var tdEmpty = document.createElement("td");
+          tdEmpty.colSpan = 5;
+          tdEmpty.className = "empty-row";
+          tdEmpty.textContent = state.events.length === 0 ? "暂无告警事件" : "当前筛选条件下无匹配事件";
+          trEmpty.appendChild(tdEmpty);
+          body.appendChild(trEmpty);
+          return;
+        }
+
+        var show = filtered.slice(0, 60);
+        for (var k = 0; k < show.length; k++) {
+          var e = show[k];
+          var tr = document.createElement("tr");
+
+          var tdTs = document.createElement("td");
+          tdTs.className = "mono tabular";
+          tdTs.textContent = Number(e.timestamp_s || 0).toFixed(2) + "s";
+
+          var tdSev = document.createElement("td");
+          tdSev.className = "sev-" + escapeText(e.severity);
+          var sDot = document.createElement("span");
+          sDot.className = "sev-dot";
+          tdSev.appendChild(sDot);
+          tdSev.appendChild(document.createTextNode(SEV_LABEL[e.severity] || e.severity));
+
+          var tdType = document.createElement("td");
+          tdType.className = "mono";
+          tdType.textContent = escapeText(e.event_type);
+
+          var tdConf = document.createElement("td");
+          tdConf.className = "mono tabular";
+          tdConf.textContent = (Number(e.confidence || 0) * 100).toFixed(0) + "%";
+
+          var tdMsg = document.createElement("td");
+          tdMsg.textContent = escapeText(e.message);
+
+          tr.appendChild(tdTs);
+          tr.appendChild(tdSev);
+          tr.appendChild(tdType);
+          tr.appendChild(tdConf);
+          tr.appendChild(tdMsg);
+          body.appendChild(tr);
+        }
+      }
+
+      function renderSummary() {
+        var st = state.status;
+        if (!st) {
+          return;
+        }
+        setBadge(st.source_badge, st.data_source, st.is_simulated_or_unverified);
+
+        var modeDesc = st.mode === "simulate"
+          ? "仿真场景 " + escapeText(st.scenario || "--")
+          : (st.mode === "replay" ? "回放文件 " + escapeText(st.input_path || "--") : "UDP 监听 :" + escapeText(st.udp_port || "--"));
+        byId("headerMeta").textContent =
+          modeDesc + " · node #" + String(st.node_id || 1) +
+          " · " + String(st.sample_rate_hz || 20) + " Hz" +
+          (st.n_subcarriers ? " · " + String(st.n_subcarriers) + " sc" : "");
+
+        var fsm = state.fsm || st.state_machine;
+        if (fsm) {
+          byId("kpiStateLabel").textContent = fsm.label || fsm.state;
+          byId("kpiStateReason").textContent = fsm.reason || "";
+          var codePill = byId("kpiStateCode");
+          codePill.textContent = fsm.state;
+          if (fsm.state === "POST_FALL_STILLNESS") {
+            codePill.className = "state-pill danger";
+          } else if (fsm.state === "FALL_CANDIDATE") {
+            codePill.className = "state-pill warn";
+          } else if (fsm.state === "WALKING") {
+            codePill.className = "state-pill blue";
+          } else if (fsm.state === "PRESENT") {
+            codePill.className = "state-pill ok";
+          } else {
+            codePill.className = "state-pill";
+          }
+        }
+
+        var latest = state.frames.length > 0 ? state.frames[state.frames.length - 1] : st.latest_frame;
+        if (latest) {
+          var brStatusEl = byId("kpiBrStatus");
+          brStatusEl.textContent = latest.breathing_status || "unavailable";
+          if (latest.breathing_status === "valid") {
+            brStatusEl.className = "state-pill ok";
+          } else if (latest.breathing_status === "degraded") {
+            brStatusEl.className = "state-pill warn";
+          } else {
+            brStatusEl.className = "state-pill";
+          }
+
+          if (latest.breathing_bpm !== null && latest.breathing_bpm !== undefined) {
+            byId("kpiBrValue").textContent = Number(latest.breathing_bpm).toFixed(1) + " BPM";
+          } else {
+            byId("kpiBrValue").textContent = "--";
+          }
+          var hrTxt = (latest.heart_rate_bpm !== null && latest.heart_rate_bpm !== undefined)
+            ? Number(latest.heart_rate_bpm).toFixed(1) + " BPM"
+            : "--";
+          byId("kpiBrSub").textContent =
+            "置信度 " + (Number(latest.breathing_confidence || 0) * 100).toFixed(0) + "% · 心率 " + hrTxt;
+
+          byId("kpiMotionValue").textContent = Number(latest.motion_energy || 0).toFixed(4);
+          byId("kpiMotionSub").textContent =
+            "存在门限 " + Number(latest.presence_threshold || 0).toFixed(4) +
+            " · 相位加速度 " + Number(latest.phase_acceleration || 0).toFixed(3);
+        }
+
+        var calibEl = byId("kpiCalibStatus");
+        if (st.calibrating) {
+          calibEl.textContent = "校准中 " + String(st.frames_processed) + "/" + String(st.presence_calib_frames);
+          calibEl.className = "state-pill warn";
+        } else {
+          calibEl.textContent = "基线就绪";
+          calibEl.className = "state-pill ok";
+        }
+
+        byId("kpiFramesValue").textContent = String(st.frames_processed || 0) + " 帧";
+        byId("kpiFramesSub").textContent =
+          "丢包 " + String(st.dropped_frames || 0) +
+          " · 异常剔除 " + String(st.total_outliers_replaced || 0) +
+          " · 事件 " + String(st.event_count || 0);
+
+        var linkEl = byId("kpiLinkStatus");
+        if (st.stream_error) {
+          linkEl.textContent = "采集异常";
+          linkEl.className = "state-pill danger";
+        } else if (!state.sseConnected) {
+          linkEl.textContent = "重连中";
+          linkEl.className = "state-pill warn";
+        } else if (state.paused) {
+          linkEl.textContent = "视图已暂停";
+          linkEl.className = "state-pill warn";
+        } else if (st.stream_finished) {
+          linkEl.textContent = "回放结束";
+          linkEl.className = "state-pill";
+        } else {
+          linkEl.textContent = "流传输中";
+          linkEl.className = "state-pill ok";
+        }
+
+        var errBanner = byId("errorBanner");
+        if (st.stream_error) {
+          errBanner.className = "error-banner visible";
+          byId("errorText").textContent = "采集流错误：" + st.stream_error;
+        } else if (!state.sseConnected) {
+          errBanner.className = "error-banner visible";
+          byId("errorText").textContent = "本地实时事件流暂未连通，正在自动重连…";
+        } else {
+          errBanner.className = "error-banner";
+        }
+      }
+
+      function setupCanvas(canvas) {
+        var dpr = Math.max(1, window.devicePixelRatio || 1);
+        var rect = canvas.getBoundingClientRect();
+        var w = Math.max(200, Math.floor(rect.width));
+        var h = Math.max(120, Math.floor(rect.height));
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+        }
+        var ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { ctx: ctx, width: w, height: h };
+      }
+
+      function ampColor(t) {
+        var x = Math.max(0, Math.min(1, t));
+        var r, g, b;
+        if (x < 0.4) {
+          var k1 = x / 0.4;
+          r = Math.round(30 + (15 - 30) * k1);
+          g = Math.round(41 + (118 - 41) * k1);
+          b = Math.round(59 + (110 - 59) * k1);
+        } else if (x < 0.75) {
+          var k2 = (x - 0.4) / 0.35;
+          r = Math.round(15 + (234 - 15) * k2);
+          g = Math.round(118 + (179 - 118) * k2);
+          b = Math.round(110 + (8 - 110) * k2);
+        } else {
+          var k3 = (x - 0.75) / 0.25;
+          r = Math.round(234 + (220 - 234) * k3);
+          g = Math.round(179 + (38 - 179) * k3);
+          b = Math.round(8 + (38 - 8) * k3);
+        }
+        return "rgb(" + r + "," + g + "," + b + ")";
+      }
+
+      function drawHeatmap() {
+        var c = setupCanvas(byId("heatmapCanvas"));
+        var ctx = c.ctx;
+        var w = c.width;
+        var h = c.height;
+        ctx.clearRect(0, 0, w, h);
+
+        var padL = 42;
+        var padR = 14;
+        var padT = 8;
+        var padB = 24;
+        var plotW = w - padL - padR;
+        var plotH = h - padT - padB;
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(padL, padT, plotW, plotH);
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(padL + 0.5, padT + 0.5, plotW - 1, plotH - 1);
+
+        var frames = state.frames;
+        if (frames.length === 0 || !frames[0].amp_row || frames[0].amp_row.length === 0) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px " + getComputedStyle(document.body).fontFamily;
+          ctx.textAlign = "center";
+          ctx.fillText("等待 CSI 帧进入…", padL + plotW / 2, padT + plotH / 2);
+          return;
+        }
+
+        var nSc = frames[frames.length - 1].amp_row.length;
+        var minVal = Infinity;
+        var maxVal = -Infinity;
+        for (var i = 0; i < frames.length; i++) {
+          var row = frames[i].amp_row;
+          if (!row) continue;
+          for (var s = 0; s < row.length; s++) {
+            if (row[s] < minVal) minVal = row[s];
+            if (row[s] > maxVal) maxVal = row[s];
+          }
+        }
+        if (!isFinite(minVal) || !isFinite(maxVal)) {
+          minVal = 0;
+          maxVal = 120;
+        }
+        if (maxVal - minVal < 8) {
+          var mid = (maxVal + minVal) / 2;
+          minVal = Math.max(0, mid - 4);
+          maxVal = mid + 4;
+        }
+        byId("rampMin").textContent = minVal.toFixed(0);
+        byId("rampMax").textContent = maxVal.toFixed(0);
+        byId("heatmapMeta").textContent = "子载波 " + String(nSc) + " · 窗口 " + String(frames.length) + " 帧";
+
+        var colW = plotW / Math.max(frames.length, 1);
+        var cellH = plotH / Math.max(nSc, 1);
+        var span = maxVal - minVal;
+
+        for (var x = 0; x < frames.length; x++) {
+          var rVals = frames[x].amp_row;
+          if (!rVals) continue;
+          var x0 = padL + Math.floor(x * colW);
+          var x1 = padL + Math.ceil((x + 1) * colW);
+          var drawW = Math.max(1, x1 - x0);
+          for (var sc = 0; sc < rVals.length; sc++) {
+            var y0 = padT + Math.floor((nSc - 1 - sc) * cellH);
+            var y1 = padT + Math.ceil((nSc - sc) * cellH);
+            ctx.fillStyle = ampColor((rVals[sc] - minVal) / span);
+            ctx.fillRect(x0, y0, drawW, Math.max(1, y1 - y0));
+          }
+        }
+
+        // Highlight Top-K selected subcarriers on the right gutter.
+        var sel = frames[frames.length - 1].selected_subcarriers || [];
+        ctx.fillStyle = "#1677ff";
+        for (var p = 0; p < sel.length; p++) {
+          var idx = sel[p];
+          if (idx >= 0 && idx < nSc) {
+            var sy = padT + (nSc - 1 - idx) * cellH;
+            ctx.fillRect(padL + plotW + 2, sy, 5, Math.max(2, cellH));
+          }
+        }
+
+        // Y-axis ticks.
+        ctx.fillStyle = "#64748b";
+        ctx.font = "11px ui-monospace, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        var yTicks = [0, Math.floor(nSc / 2), nSc - 1];
+        for (var yt = 0; yt < yTicks.length; yt++) {
+          var scIdx = yTicks[yt];
+          var ty = padT + (nSc - 1 - scIdx + 0.5) * cellH;
+          ctx.fillText("sc" + String(scIdx), padL - 6, ty);
+        }
+
+        // X-axis time ticks.
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        var xTickCount = Math.min(5, frames.length);
+        for (var xt = 0; xt < xTickCount; xt++) {
+          var fi = xTickCount === 1 ? 0 : Math.round((xt / (xTickCount - 1)) * (frames.length - 1));
+          var tx = padL + (fi + 0.5) * colW;
+          var label = Number(frames[fi].timestamp_s || 0).toFixed(1) + "s";
+          if (tx < padL + 18) tx = padL + 18;
+          if (tx > padL + plotW - 18) tx = padL + plotW - 18;
+          ctx.fillText(label, tx, padT + plotH + 6);
+        }
+      }
+
+      function drawBreathingCurve() {
+        var c = setupCanvas(byId("breathingCanvas"));
+        var ctx = c.ctx;
+        var w = c.width;
+        var h = c.height;
+        ctx.clearRect(0, 0, w, h);
+
+        var padL = 42;
+        var padR = 14;
+        var padT = 10;
+        var padB = 24;
+        var plotW = w - padL - padR;
+        var plotH = h - padT - padB;
+        var yMin = 0;
+        var yMax = 40;
+
+        function yOf(v) {
+          return padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+        }
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(padL, padT, plotW, plotH);
+
+        // Soft reference band (12-20 BPM, visual only).
+        ctx.fillStyle = "rgba(22, 119, 255, 0.06)";
+        ctx.fillRect(padL, yOf(20), plotW, yOf(12) - yOf(20));
+
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.lineWidth = 1;
+        for (var g = 0; g <= 4; g++) {
+          var gv = g * 10;
+          var gy = Math.round(yOf(gv)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, gy);
+          ctx.lineTo(padL + plotW, gy);
+          ctx.stroke();
+
+          ctx.fillStyle = "#64748b";
+          ctx.font = "11px ui-monospace, Consolas, monospace";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(gv), padL - 6, gy);
+        }
+        ctx.strokeRect(padL + 0.5, padT + 0.5, plotW - 1, plotH - 1);
+
+        var frames = state.frames;
+        if (frames.length === 0) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px " + getComputedStyle(document.body).fontFamily;
+          ctx.textAlign = "center";
+          ctx.fillText("等待呼吸率估计…", padL + plotW / 2, padT + plotH / 2);
+          return;
+        }
+
+        var xStep = frames.length > 1 ? plotW / (frames.length - 1) : plotW;
+        var hasAny = false;
+        ctx.strokeStyle = "#1677ff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        var drawing = false;
+        for (var i = 0; i < frames.length; i++) {
+          var v = frames[i].breathing_bpm;
+          if (v === null || v === undefined || !isFinite(v)) {
+            drawing = false;
+            continue;
+          }
+          hasAny = true;
+          var px = padL + i * xStep;
+          var py = yOf(Math.max(yMin, Math.min(yMax, Number(v))));
+          if (!drawing) {
+            ctx.moveTo(px, py);
+            drawing = true;
+          } else {
+            ctx.lineTo(px, py);
+          }
+        }
+        ctx.stroke();
+
+        // Mark status dots sparsely for degraded/unreliable clarity.
+        for (var j = 0; j < frames.length; j += Math.max(1, Math.floor(frames.length / 45))) {
+          var fv = frames[j].breathing_bpm;
+          if (fv === null || fv === undefined || !isFinite(fv)) continue;
+          var jx = padL + j * xStep;
+          var jy = yOf(Math.max(yMin, Math.min(yMax, Number(fv))));
+          var st = frames[j].breathing_status;
+          ctx.beginPath();
+          ctx.arc(jx, jy, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = st === "valid" ? "#1677ff" : (st === "degraded" ? "#d97706" : "#94a3b8");
+          ctx.fill();
+        }
+
+        if (!hasAny) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px " + getComputedStyle(document.body).fontFamily;
+          ctx.textAlign = "center";
+          ctx.fillText("当前无有效呼吸率读数（无人或窗口累积中）", padL + plotW / 2, padT + plotH / 2);
+        }
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "11px ui-monospace, Consolas, monospace";
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left";
+        ctx.fillText(Number(frames[0].timestamp_s || 0).toFixed(1) + "s", padL, padT + plotH + 6);
+        ctx.textAlign = "right";
+        ctx.fillText(Number(frames[frames.length - 1].timestamp_s || 0).toFixed(1) + "s", padL + plotW, padT + plotH + 6);
+      }
+
+      function drawMotionCurve() {
+        var c = setupCanvas(byId("motionCanvas"));
+        var ctx = c.ctx;
+        var w = c.width;
+        var h = c.height;
+        ctx.clearRect(0, 0, w, h);
+
+        var padL = 48;
+        var padR = 14;
+        var padT = 10;
+        var padB = 24;
+        var plotW = w - padL - padR;
+        var plotH = h - padT - padB;
+
+        var frames = state.frames;
+        var yMax = 0.25;
+        var walkThr = (state.fsm && state.fsm.walking_threshold) ? Number(state.fsm.walking_threshold) : 0.14;
+        if (walkThr * 1.3 > yMax) yMax = walkThr * 1.3;
+        for (var i = 0; i < frames.length; i++) {
+          var mv = Number(frames[i].motion_energy || 0);
+          var pt = Number(frames[i].presence_threshold || 0);
+          if (mv * 1.15 > yMax) yMax = mv * 1.15;
+          if (pt * 1.5 > yMax) yMax = pt * 1.5;
+        }
+        yMax = Math.max(0.05, Math.ceil(yMax * 20) / 20);
+
+        function yOf(v) {
+          return padT + plotH - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH;
+        }
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(padL, padT, plotW, plotH);
+
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.lineWidth = 1;
+        for (var g = 0; g <= 4; g++) {
+          var gv = (g / 4) * yMax;
+          var gy = Math.round(yOf(gv)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, gy);
+          ctx.lineTo(padL + plotW, gy);
+          ctx.stroke();
+
+          ctx.fillStyle = "#64748b";
+          ctx.font = "11px ui-monospace, Consolas, monospace";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(gv.toFixed(2), padL - 6, gy);
+        }
+        ctx.strokeRect(padL + 0.5, padT + 0.5, plotW - 1, plotH - 1);
+
+        if (frames.length === 0) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px " + getComputedStyle(document.body).fontFamily;
+          ctx.textAlign = "center";
+          ctx.fillText("等待动作能量曲线…", padL + plotW / 2, padT + plotH / 2);
+          return;
+        }
+
+        var xStep = frames.length > 1 ? plotW / (frames.length - 1) : plotW;
+
+        // Walking threshold dashed line.
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "#dc2626";
+        ctx.lineWidth = 1.2;
+        var wy = yOf(walkThr);
+        ctx.beginPath();
+        ctx.moveTo(padL, wy);
+        ctx.lineTo(padL + plotW, wy);
+        ctx.stroke();
+
+        // Presence threshold line.
+        var lastThr = Number(frames[frames.length - 1].presence_threshold || 0);
+        if (lastThr > 0) {
+          ctx.strokeStyle = "#d97706";
+          var py = yOf(lastThr);
+          ctx.beginPath();
+          ctx.moveTo(padL, py);
+          ctx.lineTo(padL + plotW, py);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Fall event vertical markers.
+        ctx.strokeStyle = "rgba(220, 38, 38, 0.55)";
+        ctx.lineWidth = 1.5;
+        for (var f = 0; f < frames.length; f++) {
+          if (frames[f].fall_detected) {
+            var fx = padL + f * xStep;
+            ctx.beginPath();
+            ctx.moveTo(fx, padT);
+            ctx.lineTo(fx, padT + plotH);
+            ctx.stroke();
+          }
+        }
+
+        // Motion energy line.
+        ctx.strokeStyle = "#0f766e";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (var m = 0; m < frames.length; m++) {
+          var mx = padL + m * xStep;
+          var my = yOf(Number(frames[m].motion_energy || 0));
+          if (m === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "11px ui-monospace, Consolas, monospace";
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left";
+        ctx.fillText(Number(frames[0].timestamp_s || 0).toFixed(1) + "s", padL, padT + plotH + 6);
+        ctx.textAlign = "right";
+        ctx.fillText(Number(frames[frames.length - 1].timestamp_s || 0).toFixed(1) + "s", padL + plotW, padT + plotH + 6);
+      }
+
+      function scheduleRender() {
+        if (state.rafPending) return;
+        state.rafPending = true;
+        window.requestAnimationFrame(function () {
+          state.rafPending = false;
+          renderSummary();
+          renderFsm();
+          renderEvents();
+          drawHeatmap();
+          drawBreathingCurve();
+          drawMotionCurve();
+        });
+      }
+
+      function applyInit(payload) {
+        if (!payload) return;
+        state.status = payload.status || null;
+        state.fsm = payload.status ? payload.status.state_machine : null;
+        state.frames = Array.isArray(payload.frames) ? payload.frames.slice(-MAX_HISTORY) : [];
+        state.events = Array.isArray(payload.events) ? payload.events.slice(0, 120) : [];
+        scheduleRender();
+      }
+
+      function connectStream() {
+        if (state.eventSource) {
+          state.eventSource.close();
+          state.eventSource = null;
+        }
+        var es = new EventSource("/api/stream");
+        state.eventSource = es;
+
+        es.onopen = function () {
+          state.sseConnected = true;
+          scheduleRender();
+        };
+
+        es.addEventListener("init", function (evt) {
+          state.sseConnected = true;
+          try {
+            applyInit(JSON.parse(evt.data));
+          } catch (_err) {
+            return;
+          }
+        });
+
+        es.addEventListener("frame", function (evt) {
+          if (state.paused) return;
+          try {
+            var msg = JSON.parse(evt.data);
+            if (msg.frame) {
+              state.frames.push(msg.frame);
+              if (state.frames.length > MAX_HISTORY) {
+                state.frames.shift();
+              }
+            }
+            if (msg.state_machine) state.fsm = msg.state_machine;
+            if (msg.status) state.status = msg.status;
+            scheduleRender();
+          } catch (_err) {
+            return;
+          }
+        });
+
+        es.addEventListener("alert", function (evt) {
+          if (state.paused) return;
+          try {
+            var ev = JSON.parse(evt.data);
+            state.events.unshift(ev);
+            if (state.events.length > 120) state.events.pop();
+            scheduleRender();
+          } catch (_err) {
+            return;
+          }
+        });
+
+        es.onerror = function () {
+          state.sseConnected = false;
+          scheduleRender();
+        };
+      }
+
+      byId("btnPause").addEventListener("click", function () {
+        state.paused = !state.paused;
+        this.textContent = state.paused ? "继续实时" : "暂停视图";
+        this.className = state.paused ? "btn active" : "btn";
+        scheduleRender();
+      });
+
+      byId("btnClearEvents").addEventListener("click", function () {
+        state.events = [];
+        scheduleRender();
+      });
+
+      byId("btnReconnect").addEventListener("click", function () {
+        connectStream();
+      });
+
+      var chips = document.querySelectorAll(".chip[data-sev]");
+      for (var i = 0; i < chips.length; i++) {
+        chips[i].addEventListener("click", function () {
+          state.sevFilter = this.getAttribute("data-sev") || "info";
+          for (var k = 0; k < chips.length; k++) {
+            chips[k].className = "chip" + (chips[k] === this ? " active" : "");
+          }
+          renderEvents();
+        });
+      }
+
+      window.addEventListener("resize", scheduleRender);
+
+      // Initial snapshot fetch guarantees immediate render even before SSE init arrives.
+      fetch("/api/snapshot", { cache: "no-store" })
+        .then(function (resp) { return resp.ok ? resp.json() : null; })
+        .then(function (data) { if (data) applyInit(data); })
+        .catch(function () { return; })
+        .finally(function () { connectStream(); });
+    })();
+  </script>
+</body>
+</html>
