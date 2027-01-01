@@ -13,6 +13,10 @@ import numpy as np
 import pydantic
 
 from agent_csi_sense import __version__
+from agent_csi_sense.calibration import (
+    build_pipeline_config_from_calibration,
+    load_calibration_profile,
+)
 from agent_csi_sense.detectors import PipelineConfig, SensingPipeline
 from agent_csi_sense.models import DEFAULT_DISCLAIMER, DataSourceType
 from agent_csi_sense.protocol import (
@@ -146,6 +150,7 @@ def analyze_file(
     include_timeline: bool = False,
     timeline_stride: int = 10,
     pipeline_config: PipelineConfig | None = None,
+    calibration_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run the full sensing pipeline on an offline CSI capture or synthetic file."""
     source = ReplayFileSource(
@@ -157,9 +162,19 @@ def analyze_file(
     if not frames:
         raise ValueError(f"No valid CSI frames found in {input_path}")
 
-    cfg = pipeline_config or PipelineConfig(
+    cal_profile = load_calibration_profile(calibration_path) if calibration_path is not None else None
+    base_cfg = pipeline_config or PipelineConfig(
         sample_rate_hz=sample_rate_hz,
         presence_threshold=presence_threshold,
+    )
+    cfg = (
+        build_pipeline_config_from_calibration(
+            cal_profile,
+            base_cfg,
+            override_presence_threshold=presence_threshold,
+        )
+        if cal_profile is not None
+        else base_cfg
     )
     pipeline = SensingPipeline(cfg)
     report = pipeline.analyze_frames(
@@ -169,6 +184,17 @@ def analyze_file(
     )
     result = report.model_dump(mode="json")
     result["skipped_sibling_packets"] = len(source.skipped_packets)
+    if cal_profile is not None:
+        result["calibration_applied"] = True
+        result["calibration_profile"] = {
+            "profile_name": cal_profile.profile_name,
+            "room_label": cal_profile.room_label,
+            "snr_grade": cal_profile.snr_grade,
+            "mean_snr_db": cal_profile.mean_snr_db,
+            "recommended_presence_threshold": cal_profile.recommended_presence_threshold,
+            "recommended_fall_accel_threshold": cal_profile.recommended_fall_accel_threshold,
+            "profile_crc32": f"0x{cal_profile.profile_crc32:08X}",
+        }
     return result
 
 
@@ -180,6 +206,7 @@ def detect_events_in_file(
     presence_threshold: float = 0.0,
     min_severity: str = "info",
     inactivity_alert_s: float = 0.0,
+    calibration_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Extract timestamped events for Esp32_Yinling_Care integration."""
     rank = {"info": 0, "warning": 1, "critical": 2}
@@ -195,8 +222,10 @@ def detect_events_in_file(
         input_path,
         sample_rate_hz=sample_rate_hz,
         declared_source=declared_source,
+        presence_threshold=presence_threshold,
         include_timeline=False,
         pipeline_config=cfg,
+        calibration_path=calibration_path,
     )
     threshold_rank = rank[min_severity]
     filtered = [e for e in report["events"] if rank[e["severity"]] >= threshold_rank]
@@ -204,7 +233,7 @@ def detect_events_in_file(
     for ev in filtered:
         counts[ev["event_type"]] = counts.get(ev["event_type"], 0) + 1
 
-    return {
+    out: dict[str, Any] = {
         "input_path": str(Path(input_path).resolve()),
         "data_source": report["data_source"],
         "is_simulated_or_unverified": report["is_simulated_or_unverified"],
@@ -217,6 +246,10 @@ def detect_events_in_file(
         "event_type_counts": counts,
         "events": filtered,
     }
+    if "calibration_profile" in report:
+        out["calibration_applied"] = True
+        out["calibration_profile"] = report["calibration_profile"]
+    return out
 
 
 def decode_hex_frame(hex_payload: str, *, declared_source: str | None = None) -> dict[str, Any]:

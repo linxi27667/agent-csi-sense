@@ -16,6 +16,9 @@ from agent_csi_sense.benchmark import (
     _svg_scorecard_chart,
     run_benchmark,
 )
+from agent_csi_sense.calibration import calibrate_from_frames
+from agent_csi_sense.fusion import fuse_node_frames
+from agent_csi_sense.simulator import SimulatorConfig, generate_synthetic_frames
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
@@ -27,6 +30,16 @@ def build_docs_index_html() -> str:
     p = s["presence"]
     b = s["breathing"]
     f = s["fall"]
+
+    # Deterministic v0.4.0 calibration & multi-node false-alarm suppression showcase (SYNTHETIC)
+    empty_frames = generate_synthetic_frames(SimulatorConfig(scenario="empty", duration_s=12.0, node_id=1, seed=42))
+    cal_profile = calibrate_from_frames(empty_frames, profile_name="showcase_room", room_label="living_room")
+    node1_fall = generate_synthetic_frames(SimulatorConfig(scenario="fall", duration_s=28.0, node_id=1, seed=42))
+    node2_calm = generate_synthetic_frames(SimulatorConfig(scenario="breathing", duration_s=28.0, node_id=2, seed=43))
+    fusion_fa_demo = fuse_node_frames(node1_fall + node2_calm, min_fall_quorum=2)
+    node1_both = generate_synthetic_frames(SimulatorConfig(scenario="fall", duration_s=28.0, node_id=1, seed=42))
+    node2_both = generate_synthetic_frames(SimulatorConfig(scenario="fall", duration_s=28.0, node_id=2, seed=43))
+    fusion_true_demo = fuse_node_frames(node1_both + node2_both, min_fall_quorum=2)
 
     scorecard_svg = _svg_scorecard_chart(report)
     breathing_svg = _svg_breathing_chart(report)
@@ -258,14 +271,16 @@ def build_docs_index_html() -> str:
       <p>
         Standalone Python (<code>uv</code>) toolkit + ESP-IDF C reference firmware for ESP32-S3/C6/P4 AIoT and
         eldercare research. Implements byte-exact ADR-018/ADR-081/ADR-110 binary protocols, Hampel + EMA + resonator
-        DSP, presence/breathing/heart-rate/fall detectors, a zero-CDN local HTTP/SSE dashboard with ground-truth
-        interval labeling &amp; JSONL dataset export, a deterministic offline benchmark engine, and a 6-tool Stdio MCP server.
+        DSP, persisted room environment calibration (<code>calibration.json</code>) + ESP-IDF C header export
+        (<code>csi_calibration_config.h</code>), multi-node confidence fusion &amp; false-alarm quorum voting, a zero-CDN
+        local HTTP/SSE dashboard with ground-truth labeling, a 7-scenario benchmark engine, and an 8-tool Stdio MCP server.
       </p>
       <div class="badges">
         <span class="badge"><strong>7</strong> Benchmark Scenarios</span>
-        <span class="badge"><strong>6</strong> Stdio MCP Tools</span>
+        <span class="badge"><strong>8</strong> Stdio MCP Tools</span>
+        <span class="badge"><strong>Room</strong> Calibration + C Header Export</span>
+        <span class="badge"><strong>Multi-Node</strong> Quorum Fusion</span>
         <span class="badge"><strong>C / Python</strong> Byte-Parity Verified</span>
-        <span class="badge"><strong>Zero-CDN</strong> CSP Dashboard + GT Labeling</span>
         <span class="badge"><strong>Strict</strong> Provenance Contract</span>
       </div>
       <div class="links">
@@ -342,25 +357,29 @@ def build_docs_index_html() -> str:
 
     <section class="grid-3">
       <div class="feat">
-        <h3>1. Offline Benchmark Engine (v0.3)</h3>
-        <p>Run <code>csi-sense benchmark --out-html report.html --out-json report.json</code> or MCP <code>csi_benchmark</code> to compute reproducible Presence, Breathing, Fall, FAR, and Detection Latency metrics across 7 scenarios.</p>
+        <h3>1. Room Calibration &amp; C Header Export (v0.4)</h3>
+        <p>Run <code>csi-sense calibrate</code> on an empty-room capture to compute per-subcarrier clutter, MAD noise floors, SNR grade (<code>{cal_profile.snr_grade}</code> · {cal_profile.mean_snr_db:.1f} dB · {cal_profile.active_subcarrier_count}/{cal_profile.n_subcarriers} active), adaptive thresholds (pres <code>{cal_profile.recommended_presence_threshold:.4f}</code>, fall <code>{cal_profile.recommended_fall_accel_threshold:.2f}</code>), and export CRC32-verified <code>csi_calibration_config.h</code>.</p>
       </div>
       <div class="feat">
-        <h3>2. Live Ground-Truth Labeling &amp; Export</h3>
-        <p>Tag <code>empty</code>, <code>presence</code>, <code>walking</code>, <code>fall</code>, and <code>breathing_ref</code> intervals in the zero-CDN dashboard via <code>/api/labels</code> and download annotated CSI I/Q JSONL via <code>/api/export-dataset</code>.</p>
+        <h3>2. Multi-Node Confidence Fusion (v0.4)</h3>
+        <p>Run <code>csi-sense fuse</code> across 2+ synchronized ESP32 nodes: single-node false alarm suppressed (<code>{fusion_fa_demo.raw_single_node_fall_count}</code> raw → <code>{fusion_fa_demo.fused_fall_count}</code> fused, <code>{fusion_fa_demo.suppressed_single_node_fall_count}</code> suppressed), while true 2-node corroborated falls pass with quorum (<code>{fusion_true_demo.fused_fall_count}</code> confirmed, coherence <code>{fusion_true_demo.node_coherence_mean:.2f}</code>).</p>
       </div>
       <div class="feat">
-        <h3>3. C / Python Byte-Parity Firmware</h3>
-        <p>ESP-IDF reference UDP sender implements ADR-018, ADR-081 (+ IEEE CRC32), and Espressif <code>[Im, Re] -&gt; [I, Q]</code> byte conversion verified byte-for-byte against Python in CI.</p>
+        <h3>3. Benchmark + GT Labeling + C Byte-Parity</h3>
+        <p>7-scenario benchmark (<code>csi-sense benchmark</code>), zero-CDN live dashboard with <code>/api/labels</code> + <code>/api/export-dataset</code>, and GCC C11 byte-parity verification across ADR-018, ADR-081 (+ IEEE CRC32), and exported calibration headers.</p>
       </div>
     </section>
 
     <section class="card">
-      <div class="card-hd"><span>Quick Start CLI</span><span class="mono">uv / Python 3.11+</span></div>
+      <div class="card-hd"><span>Quick Start CLI (v0.4.0)</span><span class="mono">uv / Python 3.11+</span></div>
       <div class="card-bd">
         <pre>uv sync --extra dev
+uv run csi-sense calibrate --input empty_room.jsonl --output calibration.json --export-header csi_calibration_config.h
+uv run csi-sense analyze --input session.jsonl --calibration calibration.json
+uv run csi-sense fuse --inputs node1.jsonl node2.jsonl --min-fall-quorum 2
+uv run csi-sense export-firmware-config --calibration calibration.json --output csi_calibration_config.h
 uv run csi-sense benchmark --out-html benchmark_report.html --out-json benchmark_report.json
-uv run csi-sense serve --source simulate --scenario eldercare_demo --port 8765
+uv run csi-sense serve --source simulate --scenario eldercare_demo --calibration calibration.json --port 8765
 uv run csi-sense mcp</pre>
       </div>
     </section>

@@ -154,3 +154,63 @@ def test_c_firmware_wire_protocol_matches_python_byte_for_byte(tmp_path: Path) -
     assert parsed_json.i_values == [0, 0, 20, 40]
     assert parsed_json.q_values == [0, 0, 10, -30]
     assert parsed_json.data_source == DataSourceType.REPLAY_SYNTHETIC
+
+
+def test_exported_calibration_header_compiles_and_matches_python_crc_parity(tmp_path: Path) -> None:
+    from agent_csi_sense.calibration import calibrate_from_frames, export_firmware_config_header
+    from agent_csi_sense.simulator import SimulatorConfig, generate_synthetic_frames
+
+    empty_frames = generate_synthetic_frames(
+        SimulatorConfig(scenario="empty", duration_s=10.0, node_id=5, n_subcarriers=56, seed=77)
+    )
+    profile = calibrate_from_frames(empty_frames, profile_name="parity_room", room_label="study")
+    hdr_path = export_firmware_config_header(profile, tmp_path / "csi_calibration_config.h")
+    hdr_text = hdr_path.read_text(encoding="utf-8")
+    assert f"0x{profile.profile_crc32:08X}U" in hdr_text
+    assert "CSI_CALIB_STATIC_CLUTTER_AMP" in hdr_text
+    assert "CSI_CALIB_ACTIVE_SUBCARRIER_MASK" in hdr_text
+
+    gcc = shutil.which("gcc")
+    if gcc is None:
+        pytest.skip("gcc not found on host; skipping C11 calibration header parity build")
+
+    exe = tmp_path / "csi_calib_parity_test"
+    compile_res = subprocess.run(
+        [
+            gcc,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-DCSI_UDP_SENDER_HOST_TEST",
+            "-DCSI_USE_CALIBRATION_CONFIG",
+            f"-I{tmp_path}",
+            str(FW_C),
+            "-o",
+            str(exe),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert compile_res.returncode == 0, f"C11 compile with generated header failed:\n{compile_res.stderr}"
+
+    run_res = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
+    calib_line = next(
+        (line.split("=", 1)[1].strip() for line in run_res.stdout.splitlines() if line.startswith("CALIB=")),
+        "",
+    )
+    assert calib_line, f"Missing CALIB= output:\n{run_res.stdout}"
+    kv = dict(part.split(":", 1) for part in calib_line.split(","))
+
+    assert kv["ok"] == "1"
+    assert int(kv["node"]) == profile.node_id == 5
+    assert int(kv["nsc"]) == profile.n_subcarriers == 56
+    assert int(kv["active"]) == profile.active_subcarrier_count
+    assert int(kv["mask_ones"]) == profile.active_subcarrier_count
+    assert kv["grade"] == profile.snr_grade
+    assert abs(float(kv["pres"]) - profile.recommended_presence_threshold) < 1e-5
+    assert abs(float(kv["fall"]) - profile.recommended_fall_accel_threshold) < 1e-5
+    assert abs(float(kv["clutter0"]) - profile.static_clutter_amplitude[0]) < 1e-3
+    assert abs(float(kv["noise0"]) - profile.amplitude_noise_floor[0]) < 1e-3
+    assert kv["crc"] == kv["calc_crc"] == f"{profile.profile_crc32:08x}"

@@ -600,6 +600,10 @@ class PipelineConfig:
     inactivity_alert_s: float = 0.0  # >0 enables elderly_inactivity_anomaly
     inactivity_motion_threshold: float = 0.02
     vital_check_interval_s: float = 1.0
+    calibration_static_amplitude: tuple[float, ...] | None = None
+    calibration_active_mask: tuple[int, ...] | None = None
+    calibration_amp_noise_floor: tuple[float, ...] | None = None
+    calibration_profile_name: str | None = None
 
 
 class SensingPipeline:
@@ -645,11 +649,19 @@ class SensingPipeline:
 
     def _init_subcarriers(self, n_sc: int) -> None:
         self._n_subcarriers = n_sc
+        amp_min_sigma = 0.75
+        if (
+            self.cfg.calibration_amp_noise_floor is not None
+            and len(self.cfg.calibration_amp_noise_floor) == n_sc
+        ):
+            cal_med_noise = float(np.median(self.cfg.calibration_amp_noise_floor))
+            if math.isfinite(cal_med_noise) and cal_med_noise > amp_min_sigma:
+                amp_min_sigma = cal_med_noise
         self._amp_hampel = StreamingHampel2D(
             n_sc,
             half_window=self.cfg.hampel_half_window,
             threshold=self.cfg.hampel_threshold,
-            min_sigma=0.75,  # prevent int8 1-LSB quantization steps from triggering false spikes
+            min_sigma=amp_min_sigma,  # prevent int8 1-LSB quantization / room noise spikes
         )
         self._phase_hampel = StreamingHampel2D(
             n_sc,
@@ -657,7 +669,19 @@ class SensingPipeline:
             threshold=self.cfg.hampel_threshold,
             min_sigma=0.02,
         )
-        self._vital_pp = CsiVitalPreprocessor(n_sc, alpha=self.cfg.ema_alpha)
+        init_baseline = (
+            self.cfg.calibration_static_amplitude
+            if (
+                self.cfg.calibration_static_amplitude is not None
+                and len(self.cfg.calibration_static_amplitude) == n_sc
+            )
+            else None
+        )
+        self._vital_pp = CsiVitalPreprocessor(
+            n_sc,
+            alpha=self.cfg.ema_alpha,
+            initial_baseline=init_baseline,
+        )
         self._phase_trackers = [WelfordTracker() for _ in range(n_sc)]
         self._amp_trackers = [WelfordTracker() for _ in range(n_sc)]
 
@@ -687,9 +711,17 @@ class SensingPipeline:
     def _top_k_indices(self) -> list[int]:
         if not self._phase_trackers:
             return []
-        k = min(self.cfg.top_k_subcarriers, len(self._phase_trackers))
+        n_total = len(self._phase_trackers)
+        mask = self.cfg.calibration_active_mask
+        if mask is not None and len(mask) == n_total:
+            candidates = [i for i, flag in enumerate(mask) if flag]
+            if not candidates:
+                candidates = list(range(n_total))
+        else:
+            candidates = list(range(n_total))
+        k = min(self.cfg.top_k_subcarriers, len(candidates))
         ranked = sorted(
-            range(len(self._phase_trackers)),
+            candidates,
             key=lambda i: self._phase_trackers[i].variance + 0.05 * self._amp_trackers[i].variance,
             reverse=True,
         )

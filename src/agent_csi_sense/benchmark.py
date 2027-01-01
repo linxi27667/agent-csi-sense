@@ -21,6 +21,10 @@ from typing import Any
 import numpy as np
 
 from agent_csi_sense import __version__
+from agent_csi_sense.calibration import (
+    build_pipeline_config_from_calibration,
+    load_calibration_profile,
+)
 from agent_csi_sense.detectors import PipelineConfig, SensingPipeline
 from agent_csi_sense.models import (
     DEFAULT_DISCLAIMER,
@@ -304,6 +308,7 @@ def run_benchmark(
     n_subcarriers: int = 56,
     calib_frames: int = 100,
     presence_settle_s: float = 1.0,
+    calibration_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run deterministic multi-scenario evaluation and compute real pipeline metrics."""
     selected = list(scenarios) if scenarios else list(BENCHMARK_SCENARIOS)
@@ -313,6 +318,7 @@ def run_benchmark(
                 f"Unknown benchmark scenario '{sc}'. Available: {', '.join(BENCHMARK_SCENARIOS)}"
             )
     seed_list = [int(s) for s in seeds] if seeds else [42]
+    cal_profile = load_calibration_profile(calibration_path) if calibration_path is not None else None
 
     # Global accumulators
     pres_tp = pres_fp = pres_tn = pres_fn = 0
@@ -351,12 +357,16 @@ def run_benchmark(
                 seed=seed,
             )
             sc_target_br = spec.target_breathing_bpm
-            pipeline = SensingPipeline(
-                PipelineConfig(
-                    sample_rate_hz=sample_rate_hz,
-                    presence_calib_frames=calib_frames,
-                )
+            base_cfg = PipelineConfig(
+                sample_rate_hz=sample_rate_hz,
+                presence_calib_frames=calib_frames,
             )
+            pipe_cfg = (
+                build_pipeline_config_from_calibration(cal_profile, base_cfg)
+                if cal_profile is not None
+                else base_cfg
+            )
+            pipeline = SensingPipeline(pipe_cfg)
             snaps = []
             events = []
             for gt in spec.gt_frames:
@@ -523,6 +533,7 @@ def run_benchmark(
             "n_subcarriers": n_subcarriers,
             "calib_frames": calib_frames,
             "presence_settle_s": presence_settle_s,
+            "calibration_profile": cal_profile.profile_name if cal_profile is not None else None,
         },
         "summary": {
             "scenarios_run": len(selected),

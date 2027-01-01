@@ -193,13 +193,24 @@ class StreamingHampel2D:
 class CsiVitalPreprocessor:
     """EMA predictive filter suppressing static multipath components (RuView ADR-021)."""
 
-    def __init__(self, n_subcarriers: int, *, alpha: float = 0.05) -> None:
+    def __init__(
+        self,
+        n_subcarriers: int,
+        *,
+        alpha: float = 0.05,
+        initial_baseline: np.ndarray | list[float] | tuple[float, ...] | None = None,
+    ) -> None:
         if n_subcarriers <= 0:
             raise ValueError("n_subcarriers must be > 0")
         self.n_subcarriers = n_subcarriers
         self.alpha = max(0.001, min(0.999, float(alpha)))
         self._predictions = np.zeros(n_subcarriers, dtype=np.float64)
         self._initialized = np.zeros(n_subcarriers, dtype=bool)
+        if initial_baseline is not None and len(initial_baseline) == n_subcarriers:
+            base = np.asarray(initial_baseline, dtype=np.float64)
+            if np.all(np.isfinite(base)):
+                self._predictions[:] = base
+                self._initialized[:] = True
 
     def process(self, amplitudes: np.ndarray) -> np.ndarray | None:
         arr = np.asarray(amplitudes, dtype=np.float64)

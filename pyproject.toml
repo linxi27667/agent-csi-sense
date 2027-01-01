@@ -1,6 +1,6 @@
 [project]
 name = "agent-csi-sense"
-version = "0.3.0"
+version = "0.4.0"
 description = "Wi-Fi CSI spatial sensing and vital-sign monitoring toolkit (CLI + Stdio MCP) informed by ruvnet/RuView for ESP32-S3/P4 AIoT and Esp32_Yinling_Care."
 readme = "README.md"
 license = { text = "MIT" }

@@ -16,6 +16,8 @@ from agent_csi_sense.benchmark import (
     run_benchmark,
     write_benchmark_outputs,
 )
+from agent_csi_sense.calibration import calibrate_file
+from agent_csi_sense.fusion import fuse_files
 from agent_csi_sense.service import (
     analyze_file,
     decode_hex_frame,
@@ -72,6 +74,7 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Optional declared source for raw .bin files (synthetic or real_hardware).",
                 },
                 "presence_threshold": {"type": "number", "default": 0.0},
+                "calibration_path": {"type": "string", "description": "Optional calibration.json path."},
                 "include_timeline": {"type": "boolean", "default": False},
                 "timeline_stride": {"type": "integer", "default": 10},
             },
@@ -89,6 +92,7 @@ TOOLS: list[dict[str, Any]] = [
                 "sample_rate_hz": {"type": "number", "default": 20.0},
                 "declared_source": {"type": "string"},
                 "presence_threshold": {"type": "number", "default": 0.0},
+                "calibration_path": {"type": "string"},
                 "min_severity": {"type": "string", "enum": ["info", "warning", "critical"], "default": "info"},
                 "inactivity_alert_s": {"type": "number", "default": 0.0},
             },
@@ -127,9 +131,59 @@ TOOLS: list[dict[str, Any]] = [
                 "sample_rate_hz": {"type": "number", "default": 20.0},
                 "n_subcarriers": {"type": "integer", "default": 56},
                 "calib_frames": {"type": "integer", "default": 100},
+                "calibration_path": {"type": "string"},
                 "out_json": {"type": "string"},
                 "out_html": {"type": "string"},
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "csi_calibrate",
+        "description": "Compute a room environment calibration profile (per-subcarrier clutter/noise floor, active subcarrier mask, SNR grade A-D, adaptive presence/fall thresholds, CRC32) from an empty-room capture and optionally save calibration.json and/or export csi_calibration_config.h.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_path": {"type": "string", "description": "Empty-room CSI file (.jsonl, .csv, or .bin)."},
+                "output_path": {"type": "string", "description": "Optional calibration.json destination path."},
+                "header_output_path": {"type": "string", "description": "Optional C header output path (csi_calibration_config.h)."},
+                "sample_rate_hz": {"type": "number", "default": 20.0},
+                "declared_source": {"type": "string"},
+                "profile_name": {"type": "string", "default": "default_room"},
+                "room_label": {"type": "string", "default": "living_room"},
+                "presence_sigma_mult": {"type": "number", "default": 3.5},
+                "min_subcarrier_snr_db": {"type": "number", "default": 6.0},
+            },
+            "required": ["input_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "csi_fuse_nodes",
+        "description": "Fuse synchronized telemetry from 2+ ESP32 CSI nodes (time-aligned window voting + SNR-weighted confidence) to suppress single-node false fall alarms while boosting presence and breathing reliability.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "description": "Paths to one or more CSI capture files containing distinct node_id streams.",
+                },
+                "sample_rate_hz": {"type": "number", "default": 20.0},
+                "declared_source": {"type": "string"},
+                "window_s": {"type": "number", "default": 1.0},
+                "fall_vote_window_s": {"type": "number", "default": 1.5},
+                "min_fall_quorum": {"type": "integer", "default": 2},
+                "presence_vote_threshold": {"type": "number", "default": 0.5},
+                "presence_threshold": {"type": "number", "default": 0.0},
+                "calibration_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "include_timeline": {"type": "boolean", "default": False},
+            },
+            "required": ["input_paths"],
             "additionalProperties": False,
         },
     },
@@ -161,6 +215,7 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             presence_threshold=float(args.get("presence_threshold", 0.0)),
             include_timeline=bool(args.get("include_timeline", False)),
             timeline_stride=int(args.get("timeline_stride", 10)),
+            calibration_path=args.get("calibration_path"),
         )
     if name == "csi_detect_events":
         return detect_events_in_file(
@@ -170,6 +225,7 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             presence_threshold=float(args.get("presence_threshold", 0.0)),
             min_severity=str(args.get("min_severity", "info")),
             inactivity_alert_s=float(args.get("inactivity_alert_s", 0.0)),
+            calibration_path=args.get("calibration_path"),
         )
     if name == "csi_decode_frame":
         return decode_hex_frame(
@@ -183,6 +239,7 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             sample_rate_hz=float(args.get("sample_rate_hz", 20.0)),
             n_subcarriers=int(args.get("n_subcarriers", 56)),
             calib_frames=int(args.get("calib_frames", 100)),
+            calibration_path=args.get("calibration_path"),
         )
         written = write_benchmark_outputs(
             report,
@@ -192,6 +249,31 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if written:
             report["reports_written"] = written
         return report
+    if name == "csi_calibrate":
+        return calibrate_file(
+            args["input_path"],
+            output_path=args.get("output_path"),
+            header_output_path=args.get("header_output_path"),
+            sample_rate_hz=float(args.get("sample_rate_hz", 20.0)),
+            declared_source=args.get("declared_source"),
+            profile_name=str(args.get("profile_name", "default_room")),
+            room_label=str(args.get("room_label", "living_room")),
+            presence_sigma_mult=float(args.get("presence_sigma_mult", 3.5)),
+            min_subcarrier_snr_db=float(args.get("min_subcarrier_snr_db", 6.0)),
+        )
+    if name == "csi_fuse_nodes":
+        return fuse_files(
+            list(args["input_paths"]),
+            sample_rate_hz=float(args.get("sample_rate_hz", 20.0)),
+            declared_source=args.get("declared_source"),
+            window_s=float(args.get("window_s", 1.0)),
+            fall_vote_window_s=float(args.get("fall_vote_window_s", 1.5)),
+            min_fall_quorum=int(args.get("min_fall_quorum", 2)),
+            presence_vote_threshold=float(args.get("presence_vote_threshold", 0.5)),
+            presence_threshold=float(args.get("presence_threshold", 0.0)),
+            calibration_paths=args.get("calibration_paths"),
+            include_timeline=bool(args.get("include_timeline", False)),
+        )
     raise KeyError(f"Unknown tool: {name}")
 
 

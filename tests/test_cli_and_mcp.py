@@ -92,9 +92,125 @@ def test_cli_workflow_doctor_simulate_analyze_events_decode(tmp_path: Path, caps
     assert b_json.is_file()
     assert b_html.is_file()
 
+    # 7. calibrate + export-firmware-config + analyze --calibration
+    empty_jsonl = tmp_path / "empty_room.jsonl"
+    assert (
+        cli_main(
+            [
+                "simulate",
+                "--scenario",
+                "empty",
+                "--duration",
+                "10",
+                "--node-id",
+                "1",
+                "--output",
+                str(empty_jsonl),
+                "--seed",
+                "42",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    cal_json = tmp_path / "calibration.json"
+    cal_hdr = tmp_path / "csi_calibration_config.h"
+    assert (
+        cli_main(
+            [
+                "calibrate",
+                "--input",
+                str(empty_jsonl),
+                "--output",
+                str(cal_json),
+                "--export-header",
+                str(cal_hdr),
+                "--profile-name",
+                "bedroom_alpha",
+                "--room-label",
+                "bedroom",
+            ]
+        )
+        == 0
+    )
+    cal_res = json.loads(capsys.readouterr().out)
+    assert cal_res["profile_name"] == "bedroom_alpha"
+    assert cal_res["snr_grade"] in {"A", "B", "C", "D"}
+    assert cal_res["clinical_grade"] is False
+    assert cal_json.is_file()
+    assert cal_hdr.is_file()
+
+    cal_hdr2 = tmp_path / "csi_calibration_config_2.h"
+    assert (
+        cli_main(
+            [
+                "export-firmware-config",
+                "--calibration",
+                str(cal_json),
+                "--output",
+                str(cal_hdr2),
+            ]
+        )
+        == 0
+    )
+    exp_res = json.loads(capsys.readouterr().out)
+    assert exp_res["n_subcarriers"] == 56
+    assert cal_hdr2.is_file()
+
+    assert cli_main(["analyze", "--input", str(out_jsonl), "--calibration", str(cal_json)]) == 0
+    ana_cal = json.loads(capsys.readouterr().out)
+    assert ana_cal["calibration_applied"] is True
+    assert ana_cal["calibration_profile"]["profile_name"] == "bedroom_alpha"
+
+    # 8. fuse across 2 nodes
+    node2_jsonl = tmp_path / "node2_demo.jsonl"
+    assert (
+        cli_main(
+            [
+                "simulate",
+                "--scenario",
+                "eldercare_demo",
+                "--node-id",
+                "2",
+                "--seed",
+                "43",
+                "--output",
+                str(node2_jsonl),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert (
+        cli_main(
+            [
+                "fuse",
+                "--inputs",
+                str(out_jsonl),
+                str(node2_jsonl),
+                "--calibration",
+                str(cal_json),
+                "--min-fall-quorum",
+                "2",
+            ]
+        )
+        == 0
+    )
+    fuse_res = json.loads(capsys.readouterr().out)
+    assert fuse_res["node_count"] == 2
+    assert fuse_res["node_ids"] == [1, 2]
+    assert fuse_res["fused_fall_count"] == 1
+    assert fuse_res["clinical_grade"] is False
+
 
 def test_mcp_stdio_jsonl_and_framed(tmp_path: Path) -> None:
     out_bin = tmp_path / "sim.bin"
+    empty_jsonl = tmp_path / "empty.jsonl"
+    cal_json = tmp_path / "cal.json"
+    cal_hdr = tmp_path / "csi_calibration_config.h"
+    node2_jsonl = tmp_path / "node2.jsonl"
     sample = generate_synthetic_frames(SimulatorConfig(scenario="empty", duration_s=0.1))[0]
     sample_hex = encode_adr018_frame(sample).hex()
 
@@ -145,6 +261,57 @@ def test_mcp_stdio_jsonl_and_framed(tmp_path: Path) -> None:
                 "arguments": {"scenarios": ["empty_room", "fall_stillness"], "seeds": [42]},
             },
         },
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "csi_simulate",
+                "arguments": {"output_path": str(empty_jsonl), "scenario": "empty", "duration_s": 10.0, "seed": 42},
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "csi_calibrate",
+                "arguments": {
+                    "input_path": str(empty_jsonl),
+                    "output_path": str(cal_json),
+                    "header_output_path": str(cal_hdr),
+                    "profile_name": "mcp_room",
+                },
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "csi_simulate",
+                "arguments": {
+                    "output_path": str(node2_jsonl),
+                    "scenario": "eldercare_demo",
+                    "node_id": 2,
+                    "seed": 43,
+                },
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "csi_fuse_nodes",
+                "arguments": {
+                    "input_paths": [str(out_bin), str(node2_jsonl)],
+                    "declared_source": "synthetic",
+                    "calibration_paths": [str(cal_json)],
+                    "min_fall_quorum": 2,
+                },
+            },
+        },
     ]
 
     raw_in = b"".join(json.dumps(r).encode("utf-8") + b"\n" for r in requests)
@@ -159,8 +326,10 @@ def test_mcp_stdio_jsonl_and_framed(tmp_path: Path) -> None:
     assert set(tool_names) == {
         "csi_doctor",
         "csi_simulate",
+        "csi_calibrate",
         "csi_analyze",
         "csi_detect_events",
+        "csi_fuse_nodes",
         "csi_decode_frame",
         "csi_benchmark",
     }
@@ -173,6 +342,15 @@ def test_mcp_stdio_jsonl_and_framed(tmp_path: Path) -> None:
     assert bench_payload["data_source"] == "synthetic"
     assert bench_payload["is_simulated_or_unverified"] is True
     assert bench_payload["summary"]["fall"]["tp"] == 1
+    cal_payload = json.loads(by_id[12]["result"]["content"][0]["text"])
+    assert cal_payload["profile_name"] == "mcp_room"
+    assert cal_payload["snr_grade"] in {"A", "B", "C", "D"}
+    assert cal_json.is_file()
+    assert cal_hdr.is_file()
+    fuse_payload = json.loads(by_id[14]["result"]["content"][0]["text"])
+    assert fuse_payload["node_count"] == 2
+    assert fuse_payload["fused_fall_count"] == 1
+    assert fuse_payload["clinical_grade"] is False
 
     # Also verify Content-Length framed transport.
     msg = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode("utf-8")

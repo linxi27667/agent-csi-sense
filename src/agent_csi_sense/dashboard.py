@@ -26,6 +26,11 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from agent_csi_sense import __version__
+from agent_csi_sense.calibration import (
+    RoomCalibrationProfile,
+    build_pipeline_config_from_calibration,
+    load_calibration_profile,
+)
 from agent_csi_sense.detectors import PipelineConfig, SensingPipeline
 from agent_csi_sense.models import (
     DEFAULT_DISCLAIMER,
@@ -279,6 +284,7 @@ class DashboardConfig:
     presence_threshold: float = 0.0
     presence_calib_frames: int = 100
     inactivity_alert_s: float = 0.0
+    calibration_path: str | None = None
     seed: int = 42
     history_size: int = 300
     export_buffer_size: int = 6000
@@ -403,6 +409,7 @@ class DashboardHub:
         self.stream_error: str | None = None
         self.loop_count = 0
         self.udp_bound_port: int | None = None
+        self.calibration_profile_summary: dict[str, Any] | None = None
         self.started_wall_s = time.monotonic()
         self.last_frame_wall_s: float | None = None
 
@@ -551,6 +558,7 @@ class DashboardHub:
         latest_frame = self._frames[-1] if self._frames else None
         calibrating = (
             self.cfg.presence_threshold <= 0.0
+            and self.calibration_profile_summary is None
             and self.frames_processed < self.cfg.presence_calib_frames
         )
         return {
@@ -558,6 +566,7 @@ class DashboardHub:
             "mode": self.cfg.mode,
             "scenario": self.cfg.scenario if self.cfg.mode == "simulate" else None,
             "input_path": str(Path(self.cfg.input_path).name) if self.cfg.input_path else None,
+            "calibration_profile": self.calibration_profile_summary,
             "data_source": self._data_source.value,
             "source_badge": source_badge_for(self._data_source),
             "is_simulated_or_unverified": self._data_source.is_simulated_or_unverified,
@@ -985,6 +994,11 @@ class DashboardServer:
     def __init__(self, config: DashboardConfig | None = None) -> None:
         self.cfg = config or DashboardConfig()
         initial_source = resolve_initial_source(self.cfg)
+        self._calibration: RoomCalibrationProfile | None = (
+            load_calibration_profile(self.cfg.calibration_path)
+            if self.cfg.calibration_path
+            else None
+        )
         self._replay_frames: list[CsiFrame] | None = None
         replay_skipped_count = 0
         if self.cfg.mode == "replay":
@@ -1001,6 +1015,16 @@ class DashboardServer:
             replay_skipped_count = len(replay.skipped_packets)
 
         self.hub = DashboardHub(self.cfg, initial_source)
+        if self._calibration is not None:
+            self.hub.calibration_profile_summary = {
+                "profile_name": self._calibration.profile_name,
+                "room_label": self._calibration.room_label,
+                "snr_grade": self._calibration.snr_grade,
+                "mean_snr_db": self._calibration.mean_snr_db,
+                "recommended_presence_threshold": self._calibration.recommended_presence_threshold,
+                "recommended_fall_accel_threshold": self._calibration.recommended_fall_accel_threshold,
+                "profile_crc32": f"0x{self._calibration.profile_crc32:08X}",
+            }
         if self.cfg.mode == "replay" and replay_skipped_count > 0:
             self.hub.update_transport_stats(skipped_sibling_packets=replay_skipped_count)
 
@@ -1019,14 +1043,22 @@ class DashboardServer:
         return f"http://{self.cfg.host}:{port}"
 
     def _new_pipeline(self) -> SensingPipeline:
-        return SensingPipeline(
-            PipelineConfig(
-                sample_rate_hz=self.cfg.sample_rate_hz,
-                presence_threshold=self.cfg.presence_threshold,
-                presence_calib_frames=self.cfg.presence_calib_frames,
-                inactivity_alert_s=self.cfg.inactivity_alert_s,
-            )
+        base_cfg = PipelineConfig(
+            sample_rate_hz=self.cfg.sample_rate_hz,
+            presence_threshold=self.cfg.presence_threshold,
+            presence_calib_frames=self.cfg.presence_calib_frames,
+            inactivity_alert_s=self.cfg.inactivity_alert_s,
         )
+        cfg = (
+            build_pipeline_config_from_calibration(
+                self._calibration,
+                base_cfg,
+                override_presence_threshold=self.cfg.presence_threshold,
+            )
+            if self._calibration is not None
+            else base_cfg
+        )
+        return SensingPipeline(cfg)
 
     def _process_and_publish(self, pipeline: SensingPipeline, frame: CsiFrame) -> None:
         amp_2d, _ = frame.to_amplitude_phase()

@@ -14,7 +14,12 @@ from agent_csi_sense.benchmark import (
     run_benchmark,
     write_benchmark_outputs,
 )
+from agent_csi_sense.calibration import (
+    calibrate_file,
+    export_firmware_config_from_file,
+)
 from agent_csi_sense.detectors import PipelineConfig, SensingPipeline
+from agent_csi_sense.fusion import fuse_files
 from agent_csi_sense.models import DEFAULT_DISCLAIMER, DataSourceType
 from agent_csi_sense.protocol import write_jsonl
 from agent_csi_sense.service import (
@@ -65,6 +70,7 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         presence_threshold=args.presence_threshold,
         include_timeline=args.include_timeline,
         timeline_stride=args.timeline_stride,
+        calibration_path=args.calibration,
     )
     if args.output:
         Path(args.output).write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -80,6 +86,7 @@ def _cmd_detect_events(args: argparse.Namespace) -> int:
         presence_threshold=args.presence_threshold,
         min_severity=args.min_severity,
         inactivity_alert_s=args.inactivity_alert_s,
+        calibration_path=args.calibration,
     )
     if args.output:
         Path(args.output).write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -158,6 +165,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         presence_threshold=args.presence_threshold,
         presence_calib_frames=args.presence_calib_frames,
         inactivity_alert_s=args.inactivity_alert_s,
+        calibration_path=args.calibration,
         seed=args.seed,
     )
     server = DashboardServer(cfg)
@@ -201,11 +209,67 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
         sample_rate_hz=args.sample_rate_hz,
         n_subcarriers=args.subcarriers,
         calib_frames=args.calib_frames,
+        calibration_path=args.calibration,
     )
     written = write_benchmark_outputs(report, out_json=args.out_json, out_html=args.out_html)
     if written:
         report["reports_written"] = written
     _emit_json(report, pretty=not args.compact)
+    return 0
+
+
+def _cmd_calibrate(args: argparse.Namespace) -> int:
+    res = calibrate_file(
+        args.input,
+        output_path=args.output,
+        header_output_path=args.export_header,
+        sample_rate_hz=args.sample_rate_hz,
+        declared_source=args.declared_source,
+        profile_name=args.profile_name,
+        room_label=args.room_label,
+        presence_sigma_mult=args.presence_sigma_mult,
+        min_subcarrier_snr_db=args.min_subcarrier_snr_db,
+    )
+    _emit_json(res, pretty=not args.compact)
+    return 0
+
+
+def _cmd_fuse(args: argparse.Namespace) -> int:
+    raw_inputs: list[str] = []
+    for item in args.inputs:
+        for part in str(item).split(","):
+            clean = part.strip()
+            if clean:
+                raw_inputs.append(clean)
+    cal_paths: list[str] | None = None
+    if args.calibration:
+        cal_paths = []
+        for item in args.calibration:
+            for part in str(item).split(","):
+                clean = part.strip()
+                if clean:
+                    cal_paths.append(clean)
+    res = fuse_files(
+        raw_inputs,
+        sample_rate_hz=args.sample_rate_hz,
+        declared_source=args.declared_source,
+        window_s=args.window_s,
+        fall_vote_window_s=args.fall_vote_window_s,
+        min_fall_quorum=args.min_fall_quorum,
+        presence_vote_threshold=args.presence_vote_threshold,
+        presence_threshold=args.presence_threshold,
+        calibration_paths=cal_paths,
+        include_timeline=args.include_timeline,
+    )
+    if args.output:
+        Path(args.output).write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    _emit_json(res, pretty=not args.compact)
+    return 0
+
+
+def _cmd_export_firmware_config(args: argparse.Namespace) -> int:
+    res = export_firmware_config_from_file(args.calibration, args.output)
+    _emit_json(res)
     return 0
 
 
@@ -247,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ana.add_argument("--sample-rate-hz", type=float, default=20.0)
     p_ana.add_argument("--declared-source", default=None, help="Provenance hint for raw .bin files.")
     p_ana.add_argument("--presence-threshold", type=float, default=0.0, help="Fixed threshold (>0 disables initial empty-room calibration).")
+    p_ana.add_argument("--calibration", default=None, help="Optional calibration.json room baseline profile.")
     p_ana.add_argument("--include-timeline", action="store_true")
     p_ana.add_argument("--timeline-stride", type=int, default=10)
     p_ana.add_argument("--compact", action="store_true")
@@ -258,6 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_evt.add_argument("--sample-rate-hz", type=float, default=20.0)
     p_evt.add_argument("--declared-source", default=None)
     p_evt.add_argument("--presence-threshold", type=float, default=0.0)
+    p_evt.add_argument("--calibration", default=None, help="Optional calibration.json room baseline profile.")
     p_evt.add_argument("--min-severity", choices=["info", "warning", "critical"], default="info")
     p_evt.add_argument("--inactivity-alert-s", type=float, default=0.0)
     p_evt.add_argument("--compact", action="store_true")
@@ -315,6 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--presence-threshold", type=float, default=0.0)
     p_srv.add_argument("--presence-calib-frames", type=int, default=100)
     p_srv.add_argument("--inactivity-alert-s", type=float, default=0.0)
+    p_srv.add_argument("--calibration", default=None, help="Optional calibration.json room baseline profile.")
     p_srv.set_defaults(func=_cmd_serve)
 
     p_ben = sub.add_parser(
@@ -330,10 +397,67 @@ def build_parser() -> argparse.ArgumentParser:
     p_ben.add_argument("--sample-rate-hz", type=float, default=20.0)
     p_ben.add_argument("--subcarriers", type=int, default=56)
     p_ben.add_argument("--calib-frames", type=int, default=100)
+    p_ben.add_argument("--calibration", default=None, help="Optional calibration.json room baseline profile.")
     p_ben.add_argument("--out-json", default=None, help="Write full benchmark report JSON to path.")
     p_ben.add_argument("--out-html", default=None, help="Write zero-CDN single-file HTML+SVG report to path.")
     p_ben.add_argument("--compact", action="store_true")
     p_ben.set_defaults(func=_cmd_benchmark)
+
+    p_cal = sub.add_parser(
+        "calibrate",
+        help="Compute a room environment calibration profile (calibration.json) from an empty-room CSI capture.",
+    )
+    p_cal.add_argument("--input", required=True, help="Empty-room CSI capture (.jsonl, .csv, or .bin).")
+    p_cal.add_argument("--output", default=None, help="Optional path to save calibration.json.")
+    p_cal.add_argument(
+        "--export-header",
+        default=None,
+        help="Optional path to also export ready-to-compile C header (csi_calibration_config.h).",
+    )
+    p_cal.add_argument("--sample-rate-hz", type=float, default=20.0)
+    p_cal.add_argument("--declared-source", default=None)
+    p_cal.add_argument("--profile-name", default="default_room")
+    p_cal.add_argument("--room-label", default="living_room")
+    p_cal.add_argument("--presence-sigma-mult", type=float, default=3.5)
+    p_cal.add_argument("--min-subcarrier-snr-db", type=float, default=6.0)
+    p_cal.add_argument("--compact", action="store_true")
+    p_cal.set_defaults(func=_cmd_calibrate)
+
+    p_fuse = sub.add_parser(
+        "fuse",
+        help="Fuse telemetry from 2+ synchronized ESP32 CSI nodes via window voting & SNR-weighted confidence.",
+    )
+    p_fuse.add_argument(
+        "--inputs",
+        nargs="+",
+        required=True,
+        help="One or more CSI files containing distinct node_id streams (space or comma separated).",
+    )
+    p_fuse.add_argument("--output", default=None, help="Optional path to write fused JSON report.")
+    p_fuse.add_argument("--sample-rate-hz", type=float, default=20.0)
+    p_fuse.add_argument("--declared-source", default=None)
+    p_fuse.add_argument("--window-s", type=float, default=1.0)
+    p_fuse.add_argument("--fall-vote-window-s", type=float, default=1.5)
+    p_fuse.add_argument("--min-fall-quorum", type=int, default=2)
+    p_fuse.add_argument("--presence-vote-threshold", type=float, default=0.5)
+    p_fuse.add_argument("--presence-threshold", type=float, default=0.0)
+    p_fuse.add_argument(
+        "--calibration",
+        nargs="*",
+        default=None,
+        help="Optional calibration.json file(s) applied per matching node_id (or shared if 1 file).",
+    )
+    p_fuse.add_argument("--include-timeline", action="store_true")
+    p_fuse.add_argument("--compact", action="store_true")
+    p_fuse.set_defaults(func=_cmd_fuse)
+
+    p_exp = sub.add_parser(
+        "export-firmware-config",
+        help="Export a validated calibration.json profile as a ready-to-compile ESP-IDF C header (csi_calibration_config.h).",
+    )
+    p_exp.add_argument("--calibration", required=True, help="Input calibration.json path.")
+    p_exp.add_argument("--output", required=True, help="Output C header path (e.g. csi_calibration_config.h).")
+    p_exp.set_defaults(func=_cmd_export_firmware_config)
 
     p_mcp = sub.add_parser("mcp", help="Run the Stdio JSON-RPC MCP server.")
     p_mcp.set_defaults(func=_cmd_mcp)

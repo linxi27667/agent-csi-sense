@@ -21,6 +21,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(CSI_USE_CALIBRATION_CONFIG)
+#include "csi_calibration_config.h"
+#endif
+
 /* ==================== 配置与协议常量 ==================== */
 
 #define CSI_ADR018_MAGIC                0xC5110001U
@@ -157,6 +161,41 @@ static uint32_t csi_channel_to_freq_mhz(uint8_t channel)
     }
     return 0U;
 }
+
+#if defined(CSI_USE_CALIBRATION_CONFIG)
+/* 校验由 agent-csi-sense export-firmware-config 导出的房间标定头文件 CRC32 */
+static uint32_t csi_compute_calibration_crc32(const csi_calibration_profile_t *prof)
+{
+    uint8_t buf[34U];
+    if (prof == NULL) {
+        return 0U;
+    }
+    buf[0U] = prof->schema_version;
+    buf[1U] = prof->node_id;
+    csi_put_le16(buf, 2U, prof->n_subcarriers);
+    csi_put_le16(buf, 4U, prof->active_subcarrier_count);
+    csi_put_f32_le(buf, 6U, prof->sample_rate_hz);
+    csi_put_f32_le(buf, 10U, prof->mean_snr_db);
+    csi_put_f32_le(buf, 14U, prof->presence_threshold);
+    csi_put_f32_le(buf, 18U, prof->presence_hyst_ratio);
+    csi_put_f32_le(buf, 22U, prof->motion_burst_threshold);
+    csi_put_f32_le(buf, 26U, prof->fall_accel_threshold);
+    csi_put_f32_le(buf, 30U, prof->stillness_motion_threshold);
+    return csi_ieee_crc32(buf, sizeof(buf));
+}
+
+static bool csi_verify_calibration_profile(const csi_calibration_profile_t *prof)
+{
+    if ((prof == NULL) || (prof->static_clutter_amp == NULL) || (prof->amp_noise_floor == NULL) ||
+        (prof->active_subcarrier_mask == NULL)) {
+        return false;
+    }
+    if ((prof->n_subcarriers == 0U) || (prof->n_subcarriers > CSI_MAX_IQ_PAIRS)) {
+        return false;
+    }
+    return csi_compute_calibration_crc32(prof) == prof->profile_crc32;
+}
+#endif
 
 /* ==================== 纯 C 协议编解码接口（主机与 ESP-IDF 共用） ==================== */
 
@@ -868,6 +907,36 @@ int main(void)
     printf("ADR081=");
     print_hex(adr081_buf, (size_t)n081);
     printf("JSON=%s\n", json_buf);
+#if defined(CSI_USE_CALIBRATION_CONFIG)
+    {
+        csi_calibration_profile_t calib;
+        uint32_t calc_crc = 0U;
+        uint16_t mask_ones = 0U;
+        uint16_t sc_idx = 0U;
+        csi_calibration_load_default(&calib);
+        calc_crc = csi_compute_calibration_crc32(&calib);
+        for (sc_idx = 0U; sc_idx < calib.n_subcarriers; sc_idx++) {
+            if (calib.active_subcarrier_mask[sc_idx] != 0U) {
+                mask_ones = (uint16_t)(mask_ones + 1U);
+            }
+        }
+        printf(
+            "CALIB=ok:%d,node:%u,nsc:%u,active:%u,mask_ones:%u,grade:%c,pres:%.6f,fall:%.6f,clutter0:%.6f,noise0:%.6f,crc:%08x,calc_crc:%08x\n",
+            csi_verify_calibration_profile(&calib) ? 1 : 0,
+            (unsigned int)calib.node_id,
+            (unsigned int)calib.n_subcarriers,
+            (unsigned int)calib.active_subcarrier_count,
+            (unsigned int)mask_ones,
+            CSI_CALIB_SNR_GRADE_CHAR,
+            (double)calib.presence_threshold,
+            (double)calib.fall_accel_threshold,
+            (double)calib.static_clutter_amp[0U],
+            (double)calib.amp_noise_floor[0U],
+            (unsigned int)calib.profile_crc32,
+            (unsigned int)calc_crc
+        );
+    }
+#endif
     return 0;
 }
 
