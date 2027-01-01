@@ -332,6 +332,7 @@ def test_mcp_stdio_jsonl_and_framed(tmp_path: Path) -> None:
         "csi_fuse_nodes",
         "csi_decode_frame",
         "csi_benchmark",
+        "csi_eval_detector",
     }
     ana_payload = json.loads(by_id[5]["result"]["content"][0]["text"])
     assert ana_payload["data_source"] == "replay_synthetic"

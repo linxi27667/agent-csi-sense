@@ -19,9 +19,11 @@ from agent_csi_sense.calibration import (
     export_firmware_config_from_file,
 )
 from agent_csi_sense.detectors import PipelineConfig, SensingPipeline
+from agent_csi_sense.eval_detector import evaluate_jsonl_recordings
 from agent_csi_sense.fusion import fuse_files
 from agent_csi_sense.models import DEFAULT_DISCLAIMER, DataSourceType
 from agent_csi_sense.protocol import write_jsonl
+from agent_csi_sense.safety_fsm import SafetyFsmConfig
 from agent_csi_sense.service import (
     analyze_file,
     decode_hex_frame,
@@ -273,6 +275,36 @@ def _cmd_export_firmware_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_eval_detector(args: argparse.Namespace) -> int:
+    raw_inputs: list[str] = []
+    for item in args.inputs:
+        for part in str(item).split(","):
+            clean = part.strip()
+            if clean:
+                raw_inputs.append(clean)
+    cfg = SafetyFsmConfig(
+        sample_rate_hz=args.sample_rate_hz,
+        fall_doppler_threshold=args.fall_doppler_threshold,
+        min_human_subcarrier_spread=args.min_human_spread,
+        prolonged_stillness_s=args.stillness_alert_s,
+        apnea_duration_s=args.apnea_duration_s,
+    )
+    report = evaluate_jsonl_recordings(
+        raw_inputs,
+        annotations_path=args.annotations,
+        fsm_config=cfg,
+        calibration_path=args.calibration,
+        out_json=args.out_json,
+        out_html=args.out_html,
+    )
+    _emit_json(report, pretty=not args.compact)
+    if args.fail_min_f1 is not None:
+        ev_f1 = float(report["summary"]["episode_metrics"]["f1"])
+        if ev_f1 < args.fail_min_f1:
+            return 2
+    return 0
+
+
 def _cmd_mcp(_: argparse.Namespace) -> int:
     from agent_csi_sense.mcp_server import serve_stdio
 
@@ -458,6 +490,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--calibration", required=True, help="Input calibration.json path.")
     p_exp.add_argument("--output", required=True, help="Output C header path (e.g. csi_calibration_config.h).")
     p_exp.set_defaults(func=_cmd_export_firmware_config)
+
+    p_eval = sub.add_parser(
+        "eval-detector",
+        help="Batch-replay ground-truth annotated JSONL CSI recordings through the multi-feature safety FSM and compute Precision/Recall/F1, latency (ms), confusion matrix & offline HTML report.",
+    )
+    p_eval.add_argument(
+        "--inputs",
+        nargs="+",
+        required=True,
+        help="One or more .jsonl recording files or directories containing *.jsonl recordings.",
+    )
+    p_eval.add_argument("--annotations", default=None, help="Optional ground-truth interval JSON manifest.")
+    p_eval.add_argument("--calibration", default=None, help="Optional calibration.json room baseline profile.")
+    p_eval.add_argument("--sample-rate-hz", type=float, default=20.0)
+    p_eval.add_argument("--fall-doppler-threshold", type=float, default=1.05)
+    p_eval.add_argument("--min-human-spread", type=float, default=0.35)
+    p_eval.add_argument("--stillness-alert-s", type=float, default=10.0)
+    p_eval.add_argument("--apnea-duration-s", type=float, default=4.5)
+    p_eval.add_argument("--out-json", default=None, help="Write full evaluation report JSON to path.")
+    p_eval.add_argument("--out-html", default=None, help="Write zero-CDN offline HTML+SVG evaluation report to path.")
+    p_eval.add_argument("--fail-min-f1", type=float, default=None, help="Exit with code 2 if overall episode F1 falls below threshold.")
+    p_eval.add_argument("--compact", action="store_true")
+    p_eval.set_defaults(func=_cmd_eval_detector)
 
     p_mcp = sub.add_parser("mcp", help="Run the Stdio JSON-RPC MCP server.")
     p_mcp.set_defaults(func=_cmd_mcp)

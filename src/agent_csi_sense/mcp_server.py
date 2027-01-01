@@ -17,7 +17,9 @@ from agent_csi_sense.benchmark import (
     write_benchmark_outputs,
 )
 from agent_csi_sense.calibration import calibrate_file
+from agent_csi_sense.eval_detector import evaluate_jsonl_recordings
 from agent_csi_sense.fusion import fuse_files
+from agent_csi_sense.safety_fsm import SafetyFsmConfig
 from agent_csi_sense.service import (
     analyze_file,
     decode_hex_frame,
@@ -187,6 +189,30 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "csi_eval_detector",
+        "description": "Batch-replay annotated JSONL CSI recordings through the multi-feature indoor safety FSM (fall / prolonged stillness / breathing anomaly with pet & brief-sit rejection) and compute Precision/Recall/F1, detection latency (ms), confusion matrix, and optional zero-CDN HTML report.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                },
+                "annotations_path": {"type": "string"},
+                "calibration_path": {"type": "string"},
+                "sample_rate_hz": {"type": "number", "default": 20.0},
+                "fall_doppler_threshold": {"type": "number", "default": 1.05},
+                "stillness_alert_s": {"type": "number", "default": 10.0},
+                "apnea_duration_s": {"type": "number", "default": 4.5},
+                "out_json": {"type": "string"},
+                "out_html": {"type": "string"},
+            },
+            "required": ["input_paths"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -273,6 +299,21 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             presence_threshold=float(args.get("presence_threshold", 0.0)),
             calibration_paths=args.get("calibration_paths"),
             include_timeline=bool(args.get("include_timeline", False)),
+        )
+    if name == "csi_eval_detector":
+        cfg = SafetyFsmConfig(
+            sample_rate_hz=float(args.get("sample_rate_hz", 20.0)),
+            fall_doppler_threshold=float(args.get("fall_doppler_threshold", 1.05)),
+            prolonged_stillness_s=float(args.get("stillness_alert_s", 10.0)),
+            apnea_duration_s=float(args.get("apnea_duration_s", 4.5)),
+        )
+        return evaluate_jsonl_recordings(
+            list(args["input_paths"]),
+            annotations_path=args.get("annotations_path"),
+            fsm_config=cfg,
+            calibration_path=args.get("calibration_path"),
+            out_json=args.get("out_json"),
+            out_html=args.get("out_html"),
         )
     raise KeyError(f"Unknown tool: {name}")
 
