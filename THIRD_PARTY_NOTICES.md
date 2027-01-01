@@ -14,7 +14,7 @@ neural weights, vendored patches, or firmware blobs are redistributed here.
 - **Copyright:** Copyright (c) 2024 rUv
 - **License:** MIT License (with dual MIT OR Apache-2.0 noted in upstream `NOTICE`;
   upstream `LICENSE` carries MIT License text)
-- **Local reference clone (not vendored into this repo):** `C:\LinxiProjects\Others\RuView`
+- **Reference checkout policy:** Referenced upstream only (not vendored into this repo; optional local path configurable via `AGENT_CSI_SENSE_RUVIEW_DIR`)
 - **Design elements absorbed and re-implemented cleanly in Python/NumPy:**
   - ADR-018 / ADR-110 ESP32 binary CSI frame wire format (`magic = 0xC5110001`,
     20-byte little-endian header, signed `int8` I/Q pairs, PPDU type and flag bits)

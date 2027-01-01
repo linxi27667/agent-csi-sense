@@ -70,6 +70,14 @@ SEVERITY_RANK: dict[str, int] = {
     EventSeverity.CRITICAL.value: 2,
 }
 
+ALLOWED_GT_LABELS: tuple[str, ...] = (
+    "empty",
+    "presence",
+    "walking",
+    "fall",
+    "breathing_ref",
+)
+
 
 class ActivityState(StrEnum):
     """High-level room/alert state machine derived from SensingPipeline output."""
@@ -273,6 +281,7 @@ class DashboardConfig:
     inactivity_alert_s: float = 0.0
     seed: int = 42
     history_size: int = 300
+    export_buffer_size: int = 6000
     max_events: int = 120
     udp_timeout_s: float = 0.25
     max_clients: int = 32
@@ -374,7 +383,10 @@ class DashboardHub:
         self._lock = threading.Lock()
         self._data_source = initial_source
         self._frames: deque[dict[str, Any]] = deque(maxlen=max(20, cfg.history_size))
+        self._raw_frames: deque[dict[str, Any]] = deque(maxlen=max(100, cfg.export_buffer_size))
         self._events: deque[dict[str, Any]] = deque(maxlen=max(10, cfg.max_events))
+        self._labels: list[dict[str, Any]] = []
+        self._label_seq = 0
         self._subscribers: list[queue.Queue[tuple[str, dict[str, Any]]]] = []
         self.state_machine = ActivityStateMachine(walking_threshold=cfg.walking_threshold)
         self.frames_processed = 0
@@ -455,6 +467,32 @@ class DashboardHub:
                 state_dict,
             )
             self._frames.append(payload)
+            self._raw_frames.append(
+                {
+                    "timestamp_s": round(frame.timestamp_s, 6),
+                    "seq": frame.seq,
+                    "node_id": frame.node_id,
+                    "n_antennas": frame.n_antennas,
+                    "n_subcarriers": frame.n_subcarriers,
+                    "channel_freq_mhz": frame.channel_freq_mhz,
+                    "rssi_dbm": frame.rssi_dbm,
+                    "noise_floor_dbm": frame.noise_floor_dbm,
+                    "i_values": list(frame.i_values),
+                    "q_values": list(frame.q_values),
+                    "scenario_label": frame.scenario_label,
+                    "data_source": frame.data_source.value,
+                    "source_badge": source_badge_for(frame.data_source),
+                    "is_simulated_or_unverified": frame.is_simulated_or_unverified,
+                    "clinical_grade": False,
+                    "pred_presence": snapshot.presence_detected,
+                    "pred_motion_energy": round(snapshot.motion_energy, 6),
+                    "pred_phase_acceleration": round(snapshot.phase_acceleration, 6),
+                    "pred_breathing_bpm": payload["breathing_bpm"],
+                    "pred_breathing_status": payload["breathing_status"],
+                    "pred_fall_detected": snapshot.fall_detected,
+                    "pred_activity_state": state_dict["state"],
+                }
+            )
             self.frames_processed += 1
             self.n_subcarriers = frame.n_subcarriers
             self.selected_subcarriers = list(selected_subcarriers)
@@ -540,6 +578,8 @@ class DashboardHub:
             "skipped_sibling_packets": self.skipped_sibling_packets,
             "total_outliers_replaced": self.total_outliers_replaced,
             "event_count": len(self._events),
+            "label_count": len(self._labels),
+            "exportable_frames": len(self._raw_frames),
             "calibrating": calibrating,
             "presence_calib_frames": self.cfg.presence_calib_frames,
             "presence_threshold_config": self.cfg.presence_threshold,
@@ -564,8 +604,143 @@ class DashboardHub:
                 "status": self._status_locked(),
                 "frames": list(self._frames),
                 "events": list(reversed(self._events)),
+                "labels": list(self._labels),
                 "history_size": self._frames.maxlen,
             }
+
+    def get_labels(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "data_source": self._data_source.value,
+                "source_badge": source_badge_for(self._data_source),
+                "is_simulated_or_unverified": self._data_source.is_simulated_or_unverified,
+                "clinical_grade": False,
+                "allowed_labels": list(ALLOWED_GT_LABELS),
+                "count": len(self._labels),
+                "labels": list(self._labels),
+            }
+
+    def add_label(
+        self,
+        label: str,
+        start_s: float | None = None,
+        end_s: float | None = None,
+        *,
+        breathing_bpm_ref: float | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        norm_label = str(label or "").strip().lower()
+        if norm_label not in ALLOWED_GT_LABELS:
+            raise ValueError(
+                f"Invalid label '{label}'. Allowed: {', '.join(ALLOWED_GT_LABELS)}"
+            )
+        if breathing_bpm_ref is not None:
+            br_ref = float(breathing_bpm_ref)
+            if not np.isfinite(br_ref) or br_ref <= 0.0 or br_ref > 120.0:
+                raise ValueError("breathing_bpm_ref must be finite and within (0, 120].")
+        else:
+            br_ref = None
+
+        clean_note = str(note or "").strip()[:240]
+
+        with self._lock:
+            latest_ts = float(self._frames[-1]["timestamp_s"]) if self._frames else 0.0
+            s_val = float(latest_ts if start_s is None else start_s)
+            e_val = float(s_val if end_s is None else end_s)
+            if not (np.isfinite(s_val) and np.isfinite(e_val)):
+                raise ValueError("start_s and end_s must be finite numbers.")
+            if e_val < s_val:
+                raise ValueError(f"end_s ({e_val}) must be >= start_s ({s_val}).")
+
+            self._label_seq += 1
+            entry: dict[str, Any] = {
+                "id": f"lbl-{self._label_seq:04d}",
+                "label": norm_label,
+                "start_s": round(s_val, 3),
+                "end_s": round(e_val, 3),
+                "duration_s": round(e_val - s_val, 3),
+                "breathing_bpm_ref": round(br_ref, 2) if br_ref is not None else None,
+                "note": clean_note,
+                "data_source": self._data_source.value,
+                "source_badge": source_badge_for(self._data_source),
+                "is_simulated_or_unverified": self._data_source.is_simulated_or_unverified,
+                "clinical_grade": False,
+            }
+            self._labels.append(entry)
+            labels_payload = {
+                "count": len(self._labels),
+                "labels": list(self._labels),
+            }
+            subscribers = list(self._subscribers)
+
+        for sub_q in subscribers:
+            self._enqueue(sub_q, "labels", labels_payload)
+
+        return {
+            "created": entry,
+            "count": labels_payload["count"],
+            "labels": labels_payload["labels"],
+            "clinical_grade": False,
+        }
+
+    def delete_label(
+        self,
+        label_id: str | None = None,
+        *,
+        delete_all: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if delete_all:
+                removed = list(self._labels)
+                self._labels.clear()
+            else:
+                if not label_id:
+                    raise ValueError("Provide label id or all=1 to delete ground-truth labels.")
+                idx = next((i for i, item in enumerate(self._labels) if item["id"] == label_id), None)
+                if idx is None:
+                    raise KeyError(f"Ground-truth label not found: {label_id}")
+                removed = [self._labels.pop(idx)]
+
+            labels_payload = {
+                "count": len(self._labels),
+                "labels": list(self._labels),
+            }
+            subscribers = list(self._subscribers)
+
+        for sub_q in subscribers:
+            self._enqueue(sub_q, "labels", labels_payload)
+
+        return {
+            "deleted": removed,
+            "deleted_count": len(removed),
+            "count": labels_payload["count"],
+            "labels": labels_payload["labels"],
+            "clinical_grade": False,
+        }
+
+    def export_annotated_jsonl(self, *, labeled_only: bool = False) -> str:
+        """Export buffered CSI frames annotated with ground-truth interval labels as JSONL."""
+        with self._lock:
+            raw_copy = list(self._raw_frames)
+            labels_copy = list(self._labels)
+
+        lines: list[str] = []
+        for rec in raw_copy:
+            ts = float(rec["timestamp_s"])
+            matched: dict[str, Any] | None = None
+            for lbl in reversed(labels_copy):
+                if float(lbl["start_s"]) <= ts <= float(lbl["end_s"]):
+                    matched = lbl
+                    break
+            if labeled_only and matched is None:
+                continue
+            out_row = dict(rec)
+            out_row["ground_truth_label"] = matched["label"] if matched else None
+            out_row["ground_truth_breathing_bpm"] = matched["breathing_bpm_ref"] if matched else None
+            out_row["ground_truth_label_id"] = matched["id"] if matched else None
+            out_row["ground_truth_note"] = matched["note"] if (matched and matched["note"]) else None
+            lines.append(json.dumps(out_row, ensure_ascii=False))
+        return ("\n".join(lines) + "\n") if lines else ""
 
     def get_events(self, *, min_severity: str = "info", limit: int = 100) -> dict[str, Any]:
         min_rank = SEVERITY_RANK.get(min_severity, 0)
@@ -662,11 +837,88 @@ def _make_handler(hub: DashboardHub, html_bytes: bytes) -> type[BaseHTTPRequestH
                 self._send_json(HTTPStatus.OK, hub.get_events(min_severity=min_sev, limit=limit))
                 return
 
+            if path == "/api/labels":
+                self._send_json(HTTPStatus.OK, hub.get_labels())
+                return
+
+            if path == "/api/export-dataset":
+                labeled_only_raw = (query.get("labeled_only") or ["0"])[0].strip().lower()
+                labeled_only = labeled_only_raw in {"1", "true", "yes"}
+                jsonl_bytes = hub.export_annotated_jsonl(labeled_only=labeled_only).encode("utf-8")
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    jsonl_bytes,
+                    "application/x-ndjson; charset=utf-8",
+                    extra_headers={
+                        "Content-Disposition": 'attachment; filename="csi_labeled_dataset.jsonl"',
+                    },
+                )
+                return
+
             if path == "/api/stream":
                 self._handle_sse()
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Not found: {path}"})
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if path != "/api/labels":
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Not found: {path}"})
+                return
+            try:
+                raw_len = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length header"})
+                return
+            if raw_len <= 0 or raw_len > 65536:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Request body must be 1..65536 bytes"})
+                return
+            raw_body = self.rfile.read(raw_len)
+            try:
+                body = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("JSON body must be an object.")
+                result = hub.add_label(
+                    label=str(body.get("label", "")),
+                    start_s=float(body["start_s"]) if body.get("start_s") is not None else None,
+                    end_s=float(body["end_s"]) if body.get("end_s") is not None else None,
+                    breathing_bpm_ref=(
+                        float(body["breathing_bpm_ref"])
+                        if body.get("breathing_bpm_ref") not in (None, "")
+                        else None
+                    ),
+                    note=str(body.get("note", "")),
+                )
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.CREATED, result)
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = parse_qs(parsed.query)
+            if path == "/api/labels":
+                delete_all = (query.get("all") or ["0"])[0].strip().lower() in {"1", "true", "yes"}
+                lbl_id = (query.get("id") or [None])[0]
+            elif path.startswith("/api/labels/"):
+                delete_all = False
+                lbl_id = path.split("/api/labels/", 1)[1].strip()
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Not found: {path}"})
+                return
+
+            try:
+                res = hub.delete_label(lbl_id, delete_all=delete_all)
+            except KeyError as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, res)
 
         def _handle_sse(self) -> None:
             try:

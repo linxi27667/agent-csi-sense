@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import platform
 import sys
 from pathlib import Path
@@ -45,7 +46,9 @@ def run_doctor() -> dict[str, Any]:
         except Exception:
             serial_ports = []
 
-    ruview_ref = Path(r"C:\LinxiProjects\Others\RuView")
+    ruview_env = os.environ.get("AGENT_CSI_SENSE_RUVIEW_DIR", "").strip()
+    ruview_ref = Path(ruview_env) if ruview_env else None
+    ruview_present = bool(ruview_ref and ruview_ref.exists())
     return {
         "package": "agent-csi-sense",
         "version": __version__,
@@ -57,8 +60,8 @@ def run_doctor() -> dict[str, Any]:
             "pyserial_installed": pyserial_spec is not None,
         },
         "detected_serial_ports": serial_ports,
-        "ruview_reference_clone_present": ruview_ref.exists(),
-        "ruview_reference_path": str(ruview_ref) if ruview_ref.exists() else None,
+        "ruview_reference_clone_present": ruview_present,
+        "ruview_reference_path": str(ruview_ref) if ruview_present else None,
         "protocol": {
             "adr018_magic": f"0x{ESP32_CSI_MAGIC:08X}",
             "adr018_header_bytes": ADR018_HEADER_SIZE,

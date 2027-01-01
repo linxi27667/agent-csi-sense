@@ -326,3 +326,114 @@ def test_cli_serve_parser_options() -> None:
 
 def test_vital_status_enum_smoke() -> None:
     assert VitalStatus.UNAVAILABLE.value == "unavailable"
+
+
+def _http_request(
+    url: str,
+    *,
+    method: str = "GET",
+    payload: dict[str, object] | None = None,
+    timeout: float = 3.0,
+) -> tuple[int, dict[str, str], str]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+        body = resp.read().decode("utf-8")
+        return resp.status, resp_headers, body
+
+
+def test_dashboard_ground_truth_labels_crud_and_dataset_export() -> None:
+    cfg = DashboardConfig(
+        host="127.0.0.1",
+        port=0,
+        mode="simulate",
+        scenario="eldercare_demo",
+        sample_rate_hz=20.0,
+        speed=0.0,
+        loop=False,
+        max_frames=300,
+        seed=42,
+    )
+    with DashboardServer(cfg) as srv:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and srv.hub.build_status()["frames_processed"] < 300:
+            time.sleep(0.02)
+
+        # 1. GET initial empty labels
+        code, _, raw = _http_request(f"{srv.url}/api/labels")
+        assert code == 200
+        data = json.loads(raw)
+        assert data["count"] == 0
+        assert set(data["allowed_labels"]) == {"empty", "presence", "walking", "fall", "breathing_ref"}
+
+        # 2. POST two ground-truth intervals
+        code1, _, raw1 = _http_request(
+            f"{srv.url}/api/labels",
+            method="POST",
+            payload={"label": "empty", "start_s": 0.0, "end_s": 5.0, "note": "baseline"},
+        )
+        assert code1 == 201
+        lbl1 = json.loads(raw1)["created"]
+        assert lbl1["id"] == "lbl-0001"
+        assert lbl1["clinical_grade"] is False
+
+        code2, _, raw2 = _http_request(
+            f"{srv.url}/api/labels",
+            method="POST",
+            payload={
+                "label": "breathing_ref",
+                "start_s": 10.0,
+                "end_s": 14.95,
+                "breathing_bpm_ref": 15.0,
+                "note": "belt ref",
+            },
+        )
+        assert code2 == 201
+        lbl2 = json.loads(raw2)["created"]
+        assert lbl2["breathing_bpm_ref"] == 15.0
+
+        # Invalid label rejected with 400
+        with pytest.raises(urllib.error.HTTPError) as bad_lbl:
+            _http_request(
+                f"{srv.url}/api/labels",
+                method="POST",
+                payload={"label": "invalid_class", "start_s": 1.0, "end_s": 2.0},
+            )
+        assert bad_lbl.value.code == 400
+
+        # 3. Export full annotated JSONL dataset + labeled_only subset
+        code_exp, hdrs_exp, ndjson_all = _http_request(f"{srv.url}/api/export-dataset")
+        assert code_exp == 200
+        assert "application/x-ndjson" in hdrs_exp.get("content-type", "")
+        assert "csi_labeled_dataset.jsonl" in hdrs_exp.get("content-disposition", "")
+        rows_all = [json.loads(line) for line in ndjson_all.splitlines() if line.strip()]
+        assert len(rows_all) == 300
+        assert len(rows_all[0]["i_values"]) == 56
+        assert rows_all[0]["ground_truth_label"] == "empty"
+        assert rows_all[0]["clinical_grade"] is False
+        assert rows_all[0]["is_simulated_or_unverified"] is True
+
+        br_rows = [r for r in rows_all if r["ground_truth_label"] == "breathing_ref"]
+        assert len(br_rows) >= 90
+        assert all(r["ground_truth_breathing_bpm"] == 15.0 for r in br_rows)
+
+        _, _, ndjson_only = _http_request(f"{srv.url}/api/export-dataset?labeled_only=1")
+        rows_only = [json.loads(line) for line in ndjson_only.splitlines() if line.strip()]
+        assert 0 < len(rows_only) < 300
+        assert all(r["ground_truth_label"] is not None for r in rows_only)
+
+        # 4. DELETE single label by ID, then 404 on repeat, then DELETE ?all=1
+        code_d1, _, raw_d1 = _http_request(f"{srv.url}/api/labels/{lbl1['id']}", method="DELETE")
+        assert code_d1 == 200
+        assert json.loads(raw_d1)["count"] == 1
+
+        with pytest.raises(urllib.error.HTTPError) as missing_del:
+            _http_request(f"{srv.url}/api/labels/{lbl1['id']}", method="DELETE")
+        assert missing_del.value.code == 404
+
+        code_da, _, raw_da = _http_request(f"{srv.url}/api/labels?all=1", method="DELETE")
+        assert code_da == 200
+        assert json.loads(raw_da)["count"] == 0
+

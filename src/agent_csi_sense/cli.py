@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from agent_csi_sense import __version__
+from agent_csi_sense.benchmark import (
+    BENCHMARK_SCENARIOS,
+    run_benchmark,
+    write_benchmark_outputs,
+)
 from agent_csi_sense.detectors import PipelineConfig, SensingPipeline
 from agent_csi_sense.models import DEFAULT_DISCLAIMER, DataSourceType
 from agent_csi_sense.protocol import write_jsonl
@@ -179,6 +184,31 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    scenarios = (
+        [s.strip() for s in args.scenarios.split(",") if s.strip()]
+        if args.scenarios
+        else None
+    )
+    seeds = (
+        [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
+        if args.seeds
+        else [42]
+    )
+    report = run_benchmark(
+        scenarios=scenarios,
+        seeds=seeds,
+        sample_rate_hz=args.sample_rate_hz,
+        n_subcarriers=args.subcarriers,
+        calib_frames=args.calib_frames,
+    )
+    written = write_benchmark_outputs(report, out_json=args.out_json, out_html=args.out_html)
+    if written:
+        report["reports_written"] = written
+    _emit_json(report, pretty=not args.compact)
+    return 0
+
+
 def _cmd_mcp(_: argparse.Namespace) -> int:
     from agent_csi_sense.mcp_server import serve_stdio
 
@@ -286,6 +316,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--presence-calib-frames", type=int, default=100)
     p_srv.add_argument("--inactivity-alert-s", type=float, default=0.0)
     p_srv.set_defaults(func=_cmd_serve)
+
+    p_ben = sub.add_parser(
+        "benchmark",
+        help="Run deterministic multi-scenario offline evaluation benchmark (Presence/Breathing/Fall/FAR/Latency) with optional HTML+SVG & JSON reports.",
+    )
+    p_ben.add_argument(
+        "--scenarios",
+        default=None,
+        help=f"Comma-separated subset of scenarios (default: all 7: {','.join(BENCHMARK_SCENARIOS)}).",
+    )
+    p_ben.add_argument("--seeds", default="42", help="Comma-separated RNG seeds (default: 42).")
+    p_ben.add_argument("--sample-rate-hz", type=float, default=20.0)
+    p_ben.add_argument("--subcarriers", type=int, default=56)
+    p_ben.add_argument("--calib-frames", type=int, default=100)
+    p_ben.add_argument("--out-json", default=None, help="Write full benchmark report JSON to path.")
+    p_ben.add_argument("--out-html", default=None, help="Write zero-CDN single-file HTML+SVG report to path.")
+    p_ben.add_argument("--compact", action="store_true")
+    p_ben.set_defaults(func=_cmd_benchmark)
 
     p_mcp = sub.add_parser("mcp", help="Run the Stdio JSON-RPC MCP server.")
     p_mcp.set_defaults(func=_cmd_mcp)

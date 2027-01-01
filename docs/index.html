@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>agent-csi-sense v0.3.0 — Wi-Fi CSI Sensing &amp; Benchmark Showcase</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --subtle: #f1f5f9;
+      --border: #e2e8f0;
+      --ink: #0f172a;
+      --muted: #475569;
+      --soft: #64748b;
+      --accent: #0f766e;
+      --accent-tint: #e6f4f2;
+      --link: #1d4ed8;
+      --warn-bg: #fffbeb;
+      --warn-border: #fcd34d;
+      --warn-ink: #92400e;
+      --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+      padding: 28px 18px 48px;
+    }
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .honesty-bar {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-ink);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--accent);
+      border-radius: 8px;
+      padding: 22px 24px;
+    }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .hero h1 {
+      font-size: clamp(1.5rem, 2.5vw, 2.1rem);
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .hero p {
+      color: var(--muted);
+      max-width: 80ch;
+      font-size: 14px;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--subtle);
+      color: var(--ink);
+    }
+    .badge strong { color: var(--accent); }
+    .links {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+    .links a {
+      color: var(--link);
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+    }
+    .links a:hover { border-bottom-color: var(--link); }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 12px;
+    }
+    .kpi, .feat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--soft); margin-bottom: 4px; }
+    .kpi-val { font-family: var(--font-mono); font-size: 22px; font-weight: 700; color: var(--ink); }
+    .kpi-sub { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+    .feat h3 { font-size: 14px; margin-bottom: 6px; color: var(--ink); }
+    .feat p { font-size: 13px; color: var(--muted); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .card-hd {
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--subtle);
+      font-size: 13.5px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .card-bd { padding: 14px 16px; overflow-x: auto; }
+    .card-bd svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--subtle); color: var(--muted); font-weight: 600; white-space: nowrap; }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      color: var(--soft);
+      font-size: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    @media (max-width: 960px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="honesty-bar">
+      <strong>HONESTY NOTICE — SYNTHETIC BENCHMARK SHOWCASE (NON-CLINICAL PROTOTYPE)</strong>
+      <span class="mono">data_source=synthetic · is_simulated_or_unverified=true · clinical_grade=false</span>
+    </div>
+
+    <header class="hero">
+      <div class="eyebrow">agent-csi-sense v0.3.0 · Zero-CDN Offline Overview &amp; Benchmark</div>
+      <h1>Wi-Fi CSI Spatial Sensing, Vital-Sign DSP &amp; Eldercare Alert Toolkit</h1>
+      <p>
+        Standalone Python (<code>uv</code>) toolkit + ESP-IDF C reference firmware for ESP32-S3/C6/P4 AIoT and
+        eldercare research. Implements byte-exact ADR-018/ADR-081/ADR-110 binary protocols, Hampel + EMA + resonator
+        DSP, presence/breathing/heart-rate/fall detectors, a zero-CDN local HTTP/SSE dashboard with ground-truth
+        interval labeling &amp; JSONL dataset export, a deterministic offline benchmark engine, and a 6-tool Stdio MCP server.
+      </p>
+      <div class="badges">
+        <span class="badge"><strong>7</strong> Benchmark Scenarios</span>
+        <span class="badge"><strong>6</strong> Stdio MCP Tools</span>
+        <span class="badge"><strong>C / Python</strong> Byte-Parity Verified</span>
+        <span class="badge"><strong>Zero-CDN</strong> CSP Dashboard + GT Labeling</span>
+        <span class="badge"><strong>Strict</strong> Provenance Contract</span>
+      </div>
+      <div class="links">
+        <a href="https://github.com/linxi27667/agent-csi-sense">GitHub Repository</a>
+        <a href="https://github.com/linxi27667/agent-csi-sense/releases">Releases</a>
+        <a href="https://github.com/linxi27667/agent-csi-sense/blob/main/docs/ESP32_CSI_PROTOCOL.md">ADR-018 / ADR-081 Protocol Spec</a>
+        <a href="https://github.com/linxi27667/agent-csi-sense/blob/main/docs/ESP32_YINLING_CARE_GUIDE.md">Integration Guide</a>
+      </div>
+    </header>
+
+    <section class="grid-4" aria-label="Synthetic Benchmark KPIs">
+      <div class="kpi">
+        <div class="kpi-label">Presence Accuracy / F1 (Synthetic)</div>
+        <div class="kpi-val">99.7%</div>
+        <div class="kpi-sub">F1 99.8% · TP=2389 FP=9 TN=864 FN=0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Breathing MAE / RMSE (Synthetic)</div>
+        <div class="kpi-val">0.91 BPM</div>
+        <div class="kpi-sub">RMSE 1.25 BPM · Coverage 76.0%</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Fall Precision / Recall / F1</div>
+        <div class="kpi-val">100.0%</div>
+        <div class="kpi-sub">P=100% R=100% · Stillness 1/1</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Fall FAR / Detection Latency</div>
+        <div class="kpi-val">0.00 /hr</div>
+        <div class="kpi-sub">FP=0 · Mean latency 0.15 s</div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-hd">
+          <span>Deterministic Benchmark Scorecard (Seed 42)</span>
+          <span class="mono">data_source=synthetic</span>
+        </div>
+        <div class="card-bd"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 236" width="640" height="236" role="img" aria-labelledby="bench-score-title">
+<title id="bench-score-title">Offline Synthetic Benchmark Core Metrics (%)</title>
+<rect width="640" height="236" fill="#ffffff"/>
+<line x1="168.0" y1="22" x2="168.0" y2="214" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="168.0" y="230" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">0%</text>
+<line x1="268.0" y1="22" x2="268.0" y2="214" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="268.0" y="230" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">25%</text>
+<line x1="368.0" y1="22" x2="368.0" y2="214" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="368.0" y="230" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">50%</text>
+<line x1="468.0" y1="22" x2="468.0" y2="214" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="468.0" y="230" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">75%</text>
+<line x1="568.0" y1="22" x2="568.0" y2="214" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="568.0" y="230" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">100%</text>
+<text x="156" y="41" fill="#1e293b" font-size="12" font-weight="500" font-family="system-ui, sans-serif" text-anchor="end">Presence Accuracy</text>
+<rect x="168" y="28" width="400" height="18" rx="3" fill="#f1f5f9"/>
+<rect x="168" y="28" width="398.9" height="18" rx="3" fill="#0f766e" fill-opacity="0.88"/>
+<text x="576" y="41" fill="#0f172a" font-size="11.5" font-weight="600" font-family="ui-monospace, Consolas, monospace">99.7%</text>
+<text x="156" y="73" fill="#1e293b" font-size="12" font-weight="500" font-family="system-ui, sans-serif" text-anchor="end">Presence F1</text>
+<rect x="168" y="60" width="400" height="18" rx="3" fill="#f1f5f9"/>
+<rect x="168" y="60" width="399.2" height="18" rx="3" fill="#0f766e" fill-opacity="0.88"/>
+<text x="576" y="73" fill="#0f172a" font-size="11.5" font-weight="600" font-family="ui-monospace, Consolas, monospace">99.8%</text>
+<text x="156" y="105" fill="#1e293b" font-size="12" font-weight="500" font-family="system-ui, sans-serif" text-anchor="end">Breathing Coverage</text>
+<rect x="168" y="92" width="400" height="18" rx="3" fill="#f1f5f9"/>
+<rect x="168" y="92" width="304.2" height="18" rx="3" fill="#1d4ed8" fill-opacity="0.88"/>
+<text x="576" y="105" fill="#0f172a" font-size="11.5" font-weight="600" font-family="ui-monospace, Consolas, monospace">76.0%</text>
+<text x="156" y="137" fill="#1e293b" font-size="12" font-weight="500" font-family="system-ui, sans-serif" text-anchor="end">Fall Precision</text>
+<rect x="168" y="124" width="400" height="18" rx="3" fill="#f1f5f9"/>
+<rect x="168" y="124" width="400.0" height="18" rx="3" fill="#b45309" fill-opacity="0.88"/>
+<text x="576" y="137" fill="#0f172a" font-size="11.5" font-weight="600" font-family="ui-monospace, Consolas, monospace">100.0%</text>
+<text x="156" y="169" fill="#1e293b" font-size="12" font-weight="500" font-family="system-ui, sans-serif" text-anchor="end">Fall Recall</text>
+<rect x="168" y="156" width="400" height="18" rx="3" fill="#f1f5f9"/>
+<rect x="168" y="156" width="400.0" height="18" rx="3" fill="#b45309" fill-opacity="0.88"/>
+<text x="576" y="169" fill="#0f172a" font-size="11.5" font-weight="600" font-family="ui-monospace, Consolas, monospace">100.0%</text>
+<text x="156" y="201" fill="#1e293b" font-size="12" font-weight="500" font-family="system-ui, sans-serif" text-anchor="end">Fall F1</text>
+<rect x="168" y="188" width="400" height="18" rx="3" fill="#f1f5f9"/>
+<rect x="168" y="188" width="400.0" height="18" rx="3" fill="#0f766e" fill-opacity="0.88"/>
+<text x="576" y="201" fill="#0f172a" font-size="11.5" font-weight="600" font-family="ui-monospace, Consolas, monospace">100.0%</text>
+</svg></div>
+      </div>
+      <div class="card">
+        <div class="card-hd">
+          <span>Breathing Cadence Accuracy (10 / 15 / 24 BPM)</span>
+          <span class="mono">0.1–0.5 Hz Resonator</span>
+        </div>
+        <div class="card-bd"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 236" width="520" height="236" role="img" aria-labelledby="bench-br-title">
+<title id="bench-br-title">Breathing Rate Ground Truth vs Pipeline Median (BPM)</title>
+<rect width="520" height="236" fill="#ffffff"/>
+<line x1="54" y1="192.0" x2="496" y2="192.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="46" y="196.0" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="end">0</text>
+<line x1="54" y1="138.0" x2="496" y2="138.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="46" y="142.0" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="end">10</text>
+<line x1="54" y1="84.0" x2="496" y2="84.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="46" y="88.0" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="end">20</text>
+<line x1="54" y1="30.0" x2="496" y2="30.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="46" y="34.0" fill="#64748b" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="end">30</text>
+<line x1="54" y1="192" x2="496" y2="192" stroke="#334155" stroke-width="1.2"/>
+<rect x="86.7" y="111.0" width="38.0" height="81.0" rx="3" fill="#94a3b8"/>
+<text x="105.7" y="106.0" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">15.0</text>
+<rect x="130.7" y="105.2" width="38.0" height="86.8" rx="3" fill="#0f766e"/>
+<text x="149.7" y="100.2" fill="#0f766e" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">16.1</text>
+<text x="127.7" y="208" fill="#1e293b" font-size="11" font-weight="500" font-family="system-ui, sans-serif" text-anchor="middle">static presence</text>
+<text x="127.7" y="223" fill="#64748b" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">MAE 1.02 BPM</text>
+<rect x="234.0" y="138.0" width="38.0" height="54.0" rx="3" fill="#94a3b8"/>
+<text x="253.0" y="133.0" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">10.0</text>
+<rect x="278.0" y="127.2" width="38.0" height="64.8" rx="3" fill="#0f766e"/>
+<text x="297.0" y="122.2" fill="#0f766e" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">12.0</text>
+<text x="275.0" y="208" fill="#1e293b" font-size="11" font-weight="500" font-family="system-ui, sans-serif" text-anchor="middle">slow breathing</text>
+<text x="275.0" y="223" fill="#64748b" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">MAE 1.52 BPM</text>
+<rect x="381.3" y="62.4" width="38.0" height="129.6" rx="3" fill="#94a3b8"/>
+<text x="400.3" y="57.4" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">24.0</text>
+<rect x="425.3" y="62.1" width="38.0" height="129.9" rx="3" fill="#0f766e"/>
+<text x="444.3" y="57.1" fill="#0f766e" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">24.1</text>
+<text x="422.3" y="208" fill="#1e293b" font-size="11" font-weight="500" font-family="system-ui, sans-serif" text-anchor="middle">fast breathing</text>
+<text x="422.3" y="223" fill="#64748b" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">MAE 0.53 BPM</text>
+<rect x="58" y="8" width="12" height="10" rx="2" fill="#94a3b8"/>
+<text x="75" y="17" fill="#475569" font-size="10.5" font-family="system-ui, sans-serif">Ground Truth (BPM)</text>
+<rect x="206" y="8" width="12" height="10" rx="2" fill="#0f766e"/>
+<text x="223" y="17" fill="#0f766e" font-size="10.5" font-weight="600" font-family="system-ui, sans-serif">Estimated Median (BPM)</text>
+</svg></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-hd">
+        <span>7-Scenario Deterministic Evaluation Breakdown</span>
+        <span class="mono">4400 frames · 219.7 s @ 20 Hz</span>
+      </div>
+      <div class="card-bd" style="padding:0;">
+        <table>
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>Description</th>
+              <th>Duration</th>
+              <th>Presence Acc / F1</th>
+              <th>Breathing (Steady-State)</th>
+              <th>Fall &amp; Disturbance</th>
+            </tr>
+          </thead>
+          <tbody>
+          <tr>
+            <td class="mono">empty_room</td>
+            <td>Unoccupied room baseline (zero-presence &amp; zero-false-alarm check)</td>
+            <td class="mono">19.9s</td>
+            <td class="mono">100.0% / —</td>
+            <td class="mono">—</td>
+            <td class="mono">TP=0 FP=0 FN=0</td>
+          </tr>
+          <tr>
+            <td class="mono">static_presence</td>
+            <td>Empty calibration followed by static seated presence (15.0 BPM normal breathing)</td>
+            <td class="mono">34.0s</td>
+            <td class="mono">100.0% / 100.0%</td>
+            <td class="mono">GT 15 / Est 16.1 (MAE 1.02, cov 98%)</td>
+            <td class="mono">TP=0 FP=0 FN=0</td>
+          </tr>
+          <tr>
+            <td class="mono">slow_breathing</td>
+            <td>Empty calibration followed by slow resting respiration (10.0 BPM / 0.167 Hz)</td>
+            <td class="mono">42.0s</td>
+            <td class="mono">100.0% / 100.0%</td>
+            <td class="mono">GT 10 / Est 12.0 (MAE 1.52, cov 38%)</td>
+            <td class="mono">TP=0 FP=0 FN=0</td>
+          </tr>
+          <tr>
+            <td class="mono">fast_breathing</td>
+            <td>Empty calibration followed by rapid respiration (24.0 BPM / 0.40 Hz)</td>
+            <td class="mono">34.0s</td>
+            <td class="mono">100.0% / 100.0%</td>
+            <td class="mono">GT 24 / Est 24.1 (MAE 0.53, cov 100%)</td>
+            <td class="mono">TP=0 FP=0 FN=0</td>
+          </tr>
+          <tr>
+            <td class="mono">walking</td>
+            <td>Empty calibration followed by sustained walking (high motion without fall false positives)</td>
+            <td class="mono">23.9s</td>
+            <td class="mono">100.0% / 100.0%</td>
+            <td class="mono">—</td>
+            <td class="mono">TP=0 FP=0 FN=0</td>
+          </tr>
+          <tr>
+            <td class="mono">fall_stillness</td>
+            <td>Empty -&gt; breathing -&gt; walking -&gt; fall impulse -&gt; post-fall stillness recovery test</td>
+            <td class="mono">36.0s</td>
+            <td class="mono">98.6% / 99.1%</td>
+            <td class="mono">—</td>
+            <td class="mono">TP=1 FP=0 FN=0 · lat 0.15s · stillness 1/1</td>
+          </tr>
+          <tr>
+            <td class="mono">false_alarm_disturbance</td>
+            <td>Empty room with brief door-slam spikes &amp; low-cross-section pet motion transients</td>
+            <td class="mono">29.9s</td>
+            <td class="mono">99.0% / 0.0%</td>
+            <td class="mono">—</td>
+            <td class="mono">TP=0 FP=0 FN=0</td>
+          </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid-3">
+      <div class="feat">
+        <h3>1. Offline Benchmark Engine (v0.3)</h3>
+        <p>Run <code>csi-sense benchmark --out-html report.html --out-json report.json</code> or MCP <code>csi_benchmark</code> to compute reproducible Presence, Breathing, Fall, FAR, and Detection Latency metrics across 7 scenarios.</p>
+      </div>
+      <div class="feat">
+        <h3>2. Live Ground-Truth Labeling &amp; Export</h3>
+        <p>Tag <code>empty</code>, <code>presence</code>, <code>walking</code>, <code>fall</code>, and <code>breathing_ref</code> intervals in the zero-CDN dashboard via <code>/api/labels</code> and download annotated CSI I/Q JSONL via <code>/api/export-dataset</code>.</p>
+      </div>
+      <div class="feat">
+        <h3>3. C / Python Byte-Parity Firmware</h3>
+        <p>ESP-IDF reference UDP sender implements ADR-018, ADR-081 (+ IEEE CRC32), and Espressif <code>[Im, Re] -&gt; [I, Q]</code> byte conversion verified byte-for-byte against Python in CI.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-hd"><span>Quick Start CLI</span><span class="mono">uv / Python 3.11+</span></div>
+      <div class="card-bd">
+        <pre>uv sync --extra dev
+uv run csi-sense benchmark --out-html benchmark_report.html --out-json benchmark_report.json
+uv run csi-sense serve --source simulate --scenario eldercare_demo --port 8765
+uv run csi-sense mcp</pre>
+      </div>
+    </section>
+
+    <footer>
+      <span>Generated offline by <code>scripts/build_docs_page.py</code> using real <code>agent-csi-sense</code> v0.3.0 benchmark output.</span>
+      <span>MIT License · Non-Clinical Research Prototype</span>
+    </footer>
+  </div>
+</body>
+</html>

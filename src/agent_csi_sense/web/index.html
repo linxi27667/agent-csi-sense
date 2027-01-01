@@ -583,6 +583,78 @@
     .sev-warning { color: var(--warn-ink); font-weight: 500; }
     .sev-critical { color: var(--danger-ink); font-weight: 600; }
 
+    .label-controls {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-subtle);
+    }
+
+    .ctrl-input,
+    .ctrl-select {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 12px;
+    }
+
+    .ctrl-input.num {
+      width: 94px;
+      font-family: var(--font-mono);
+    }
+
+    .ctrl-input.note {
+      min-width: 160px;
+      flex: 1 1 180px;
+    }
+
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn.primary:hover {
+      background: #0958d9;
+      border-color: #0958d9;
+    }
+
+    .btn.danger {
+      border-color: var(--danger-border);
+      color: var(--danger-ink);
+      background: var(--danger-bg);
+    }
+
+    .btn.link-btn {
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+    }
+
+    .label-tag {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+    }
+
+    .label-tag.lbl-fall { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-ink); }
+    .label-tag.lbl-walking { border-color: var(--replay-border); background: var(--replay-bg); color: var(--replay-ink); }
+    .label-tag.lbl-presence { border-color: var(--ok-border); background: var(--ok-bg); color: var(--ok-ink); }
+    .label-tag.lbl-breathing_ref { border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-ink); }
+
     @media (max-width: 1080px) {
       .kpi-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -776,6 +848,54 @@
         </div>
       </div>
     </section>
+
+    <section class="card" aria-label="真值区间标注与数据集导出">
+      <div class="card-header">
+        <div>
+          <span class="card-title">真值区间标注与校准数据集导出 (Ground-Truth Labeling)</span>
+        </div>
+        <div class="card-meta tabular">
+          <span id="labelActiveStatus">未开启区间录制</span>
+          <span id="labelCountMeta">已标注 0 段</span>
+          <a class="btn link-btn" id="btnExportDataset" href="/api/export-dataset" download="csi_labeled_dataset.jsonl">导出标注 JSONL</a>
+          <a class="btn link-btn" id="btnExportLabeledOnly" href="/api/export-dataset?labeled_only=1" download="csi_labeled_only.jsonl">仅导出已标注帧</a>
+        </div>
+      </div>
+      <div class="label-controls">
+        <select class="ctrl-select" id="gtLabelSelect" aria-label="真值类别">
+          <option value="empty">empty (空房间)</option>
+          <option value="presence">presence (在场静息)</option>
+          <option value="walking">walking (走动)</option>
+          <option value="fall">fall (跌倒)</option>
+          <option value="breathing_ref">breathing_ref (呼吸参考)</option>
+        </select>
+        <input class="ctrl-input num" id="gtBrRef" type="number" min="4" max="60" step="0.5" placeholder="参考BPM" title="仅 breathing_ref 填写参考呼吸率 (BPM)" />
+        <input class="ctrl-input note" id="gtNote" type="text" maxlength="120" placeholder="可选备注（如：距路由器2m、木门开关等）" />
+        <button type="button" class="btn primary" id="btnLabelStart">开始区间</button>
+        <button type="button" class="btn" id="btnLabelEnd" disabled>结束并保存</button>
+        <button type="button" class="btn" id="btnLabelQuick">快速打点 (2s)</button>
+        <button type="button" class="btn danger" id="btnClearLabels">清空标注</button>
+      </div>
+      <div class="table-wrap" style="max-height:220px;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>真值类别</th>
+              <th>起始时间</th>
+              <th>结束时间</th>
+              <th>时长</th>
+              <th>参考 BPM</th>
+              <th>备注</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="labelsBody">
+            <tr><td colspan="8" class="empty-row">暂无真值区间标注（点击「开始区间」或「快速打点」记录校准区间）</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -798,6 +918,8 @@
         sevFilter: "info",
         frames: [],
         events: [],
+        labels: [],
+        activeMark: null,
         status: null,
         fsm: null,
         sseConnected: false,
@@ -947,6 +1069,126 @@
           tr.appendChild(tdMsg);
           body.appendChild(tr);
         }
+      }
+
+      function renderLabels() {
+        var body = byId("labelsBody");
+        var labels = state.labels || [];
+        byId("labelCountMeta").textContent = "已标注 " + String(labels.length) + " 段";
+        var stEl = byId("labelActiveStatus");
+        var btnEnd = byId("btnLabelEnd");
+        if (state.activeMark) {
+          stEl.textContent = "录制中: " + state.activeMark.label + " @" + Number(state.activeMark.start_s).toFixed(2) + "s";
+          btnEnd.disabled = false;
+        } else {
+          stEl.textContent = "未开启区间录制";
+          btnEnd.disabled = true;
+        }
+
+        body.innerHTML = "";
+        if (labels.length === 0) {
+          var trEmpty = document.createElement("tr");
+          var tdEmpty = document.createElement("td");
+          tdEmpty.colSpan = 8;
+          tdEmpty.className = "empty-row";
+          tdEmpty.textContent = "暂无真值区间标注（点击「开始区间」或「快速打点」记录校准区间）";
+          trEmpty.appendChild(tdEmpty);
+          body.appendChild(trEmpty);
+          return;
+        }
+
+        for (var i = labels.length - 1; i >= 0; i--) {
+          var item = labels[i];
+          var tr = document.createElement("tr");
+
+          var tdId = document.createElement("td");
+          tdId.className = "mono";
+          tdId.textContent = escapeText(item.id);
+
+          var tdLbl = document.createElement("td");
+          var tag = document.createElement("span");
+          tag.className = "label-tag lbl-" + escapeText(item.label);
+          tag.textContent = escapeText(item.label);
+          tdLbl.appendChild(tag);
+
+          var tdStart = document.createElement("td");
+          tdStart.className = "mono tabular";
+          tdStart.textContent = Number(item.start_s || 0).toFixed(2) + "s";
+
+          var tdEnd = document.createElement("td");
+          tdEnd.className = "mono tabular";
+          tdEnd.textContent = Number(item.end_s || 0).toFixed(2) + "s";
+
+          var tdDur = document.createElement("td");
+          tdDur.className = "mono tabular";
+          tdDur.textContent = Number(item.duration_s || 0).toFixed(2) + "s";
+
+          var tdBr = document.createElement("td");
+          tdBr.className = "mono tabular";
+          tdBr.textContent = (item.breathing_bpm_ref !== null && item.breathing_bpm_ref !== undefined)
+            ? Number(item.breathing_bpm_ref).toFixed(1)
+            : "--";
+
+          var tdNote = document.createElement("td");
+          tdNote.textContent = escapeText(item.note || "—");
+
+          var tdAct = document.createElement("td");
+          var delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn";
+          delBtn.textContent = "删除";
+          delBtn.setAttribute("data-del-label", escapeText(item.id));
+          delBtn.addEventListener("click", function () {
+            var lid = this.getAttribute("data-del-label");
+            if (!lid) return;
+            fetch("/api/labels/" + encodeURIComponent(lid), { method: "DELETE" })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .then(function (d) {
+                if (d && Array.isArray(d.labels)) {
+                  state.labels = d.labels;
+                  scheduleRender();
+                }
+              })
+              .catch(function () { return; });
+          });
+          tdAct.appendChild(delBtn);
+
+          tr.appendChild(tdId);
+          tr.appendChild(tdLbl);
+          tr.appendChild(tdStart);
+          tr.appendChild(tdEnd);
+          tr.appendChild(tdDur);
+          tr.appendChild(tdBr);
+          tr.appendChild(tdNote);
+          tr.appendChild(tdAct);
+          body.appendChild(tr);
+        }
+      }
+
+      function currentStreamTs() {
+        if (state.frames.length > 0) {
+          return Number(state.frames[state.frames.length - 1].timestamp_s || 0);
+        }
+        if (state.status && state.status.latest_frame) {
+          return Number(state.status.latest_frame.timestamp_s || 0);
+        }
+        return 0;
+      }
+
+      function postGroundTruthLabel(payload) {
+        fetch("/api/labels", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && Array.isArray(d.labels)) {
+              state.labels = d.labels;
+              scheduleRender();
+            }
+          })
+          .catch(function () { return; });
       }
 
       function renderSummary() {
@@ -1369,6 +1611,24 @@
 
         var xStep = frames.length > 1 ? plotW / (frames.length - 1) : plotW;
 
+        // Ground-truth labeled interval shading bands
+        var tMin = Number(frames[0].timestamp_s || 0);
+        var tMax = Number(frames[frames.length - 1].timestamp_s || tMin);
+        var tSpan = Math.max(0.001, tMax - tMin);
+        var gtLabels = state.labels || [];
+        for (var lb = 0; lb < gtLabels.length; lb++) {
+          var iv = gtLabels[lb];
+          var sT = Math.max(tMin, Number(iv.start_s || 0));
+          var eT = Math.min(tMax, Number(iv.end_s || 0));
+          if (eT < tMin || sT > tMax) continue;
+          var bx0 = padL + ((sT - tMin) / tSpan) * plotW;
+          var bx1 = padL + ((eT - tMin) / tSpan) * plotW;
+          ctx.fillStyle = iv.label === "fall"
+            ? "rgba(220, 38, 38, 0.14)"
+            : (iv.label === "walking" ? "rgba(37, 99, 235, 0.10)" : "rgba(15, 118, 110, 0.10)");
+          ctx.fillRect(bx0, padT, Math.max(3, bx1 - bx0), plotH);
+        }
+
         // Walking threshold dashed line.
         ctx.save();
         ctx.setLineDash([5, 4]);
@@ -1434,6 +1694,7 @@
           renderSummary();
           renderFsm();
           renderEvents();
+          renderLabels();
           drawHeatmap();
           drawBreathingCurve();
           drawMotionCurve();
@@ -1446,6 +1707,9 @@
         state.fsm = payload.status ? payload.status.state_machine : null;
         state.frames = Array.isArray(payload.frames) ? payload.frames.slice(-MAX_HISTORY) : [];
         state.events = Array.isArray(payload.events) ? payload.events.slice(0, 120) : [];
+        if (Array.isArray(payload.labels)) {
+          state.labels = payload.labels;
+        }
         scheduleRender();
       }
 
@@ -1501,6 +1765,18 @@
           }
         });
 
+        es.addEventListener("labels", function (evt) {
+          try {
+            var lp = JSON.parse(evt.data);
+            if (lp && Array.isArray(lp.labels)) {
+              state.labels = lp.labels;
+              scheduleRender();
+            }
+          } catch (_err) {
+            return;
+          }
+        });
+
         es.onerror = function () {
           state.sseConnected = false;
           scheduleRender();
@@ -1521,6 +1797,62 @@
 
       byId("btnReconnect").addEventListener("click", function () {
         connectStream();
+      });
+
+      byId("btnLabelStart").addEventListener("click", function () {
+        var lbl = byId("gtLabelSelect").value || "presence";
+        var brRaw = byId("gtBrRef").value;
+        var note = byId("gtNote").value || "";
+        state.activeMark = {
+          label: lbl,
+          start_s: currentStreamTs(),
+          breathing_bpm_ref: brRaw !== "" ? Number(brRaw) : null,
+          note: note
+        };
+        renderLabels();
+      });
+
+      byId("btnLabelEnd").addEventListener("click", function () {
+        if (!state.activeMark) return;
+        var endTs = Math.max(state.activeMark.start_s, currentStreamTs());
+        var payload = {
+          label: state.activeMark.label,
+          start_s: state.activeMark.start_s,
+          end_s: endTs,
+          breathing_bpm_ref: state.activeMark.breathing_bpm_ref,
+          note: state.activeMark.note
+        };
+        state.activeMark = null;
+        postGroundTruthLabel(payload);
+        renderLabels();
+      });
+
+      byId("btnLabelQuick").addEventListener("click", function () {
+        var lbl = byId("gtLabelSelect").value || "presence";
+        var brRaw = byId("gtBrRef").value;
+        var note = byId("gtNote").value || "";
+        var nowTs = currentStreamTs();
+        var startTs = Math.max(0, nowTs - 2.0);
+        postGroundTruthLabel({
+          label: lbl,
+          start_s: startTs,
+          end_s: nowTs,
+          breathing_bpm_ref: brRaw !== "" ? Number(brRaw) : null,
+          note: note
+        });
+      });
+
+      byId("btnClearLabels").addEventListener("click", function () {
+        state.activeMark = null;
+        fetch("/api/labels?all=1", { method: "DELETE" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && Array.isArray(d.labels)) {
+              state.labels = d.labels;
+              scheduleRender();
+            }
+          })
+          .catch(function () { return; });
       });
 
       var chips = document.querySelectorAll(".chip[data-sev]");

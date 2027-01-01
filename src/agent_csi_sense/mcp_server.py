@@ -11,6 +11,11 @@ import sys
 from typing import Any, BinaryIO
 
 from agent_csi_sense import __version__
+from agent_csi_sense.benchmark import (
+    BENCHMARK_SCENARIOS,
+    run_benchmark,
+    write_benchmark_outputs,
+)
 from agent_csi_sense.service import (
     analyze_file,
     decode_hex_frame,
@@ -104,6 +109,30 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "csi_benchmark",
+        "description": "Run deterministic multi-scenario synthetic offline benchmark (empty_room, static_presence, slow_breathing, fast_breathing, walking, fall_stillness, false_alarm_disturbance) computing Presence Accuracy/F1, Breathing MAE/RMSE/Coverage, and Fall Precision/Recall/F1/FAR/Latency with strict synthetic provenance and optional HTML+SVG/JSON reports.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scenarios": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(BENCHMARK_SCENARIOS)},
+                },
+                "seeds": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "default": [42],
+                },
+                "sample_rate_hz": {"type": "number", "default": 20.0},
+                "n_subcarriers": {"type": "integer", "default": 56},
+                "calib_frames": {"type": "integer", "default": 100},
+                "out_json": {"type": "string"},
+                "out_html": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -147,6 +176,22 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             str(args["hex_payload"]),
             declared_source=args.get("declared_source"),
         )
+    if name == "csi_benchmark":
+        report = run_benchmark(
+            scenarios=args.get("scenarios"),
+            seeds=args.get("seeds") or [42],
+            sample_rate_hz=float(args.get("sample_rate_hz", 20.0)),
+            n_subcarriers=int(args.get("n_subcarriers", 56)),
+            calib_frames=int(args.get("calib_frames", 100)),
+        )
+        written = write_benchmark_outputs(
+            report,
+            out_json=args.get("out_json"),
+            out_html=args.get("out_html"),
+        )
+        if written:
+            report["reports_written"] = written
+        return report
     raise KeyError(f"Unknown tool: {name}")
 
 
